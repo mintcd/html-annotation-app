@@ -3,10 +3,10 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "sync": "sync-engine-vinext generate",
-    "sync:check": "sync-engine-vinext generate --check",
+    "sync": "sync-engine validate && sync-engine generate sql --out migrations/0011_sync_v3_initial.sql --force && sync-engine generate client --out lib/sync.ts --force",
+    "sync:check": "sync-engine validate",
     "cf:typegen": "wrangler types",
-    "prebuild": "npm run sync",
+    "prebuild": "npm run sync:check",
     "dev": "vinext dev --port 5001 --host 0.0.0.0",
     "pretypecheck": "vinext typegen",
     "typecheck": "tsc --noEmit",
@@ -17,8 +17,7 @@
     "test": "node --test tests/*.test.ts"
   },
   "dependencies": {
-    "@mintcd/sync-engine": "^2.2.0",
-    "@mintcd/sync-engine-vinext": "^1.0.0",
+    "@mintcd/sync-engine": "^3.0.0",
     "cheerio": "^1.0.0",
     "framer-motion": "^12.23.22",
     "katex": "^0.19.0",

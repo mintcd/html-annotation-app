@@ -1,19 +1,15 @@
 import SitePageClient from "@/components/SitePageClient";
 import { headers } from "next/headers";
+import { syncSessionFromHeaderValues } from "@/core/auth/syncIdentity";
 import {
   stripFrameCacheScopeFromSearch,
   withFrameCacheScope,
 } from "@/core/frame/cacheScope";
-import { syncSessionFromHeaderValues } from "@/core/persistence/syncIdentity";
-import {
-  findSyncStateRow,
-  readSyncStreamState,
-} from "@/core/persistence/syncServerState";
 import { normalizeUrl } from "@/core/utils/url";
+import { findConfirmedWebsite } from "@/shell/server/d1";
 
 type Params = { site: string; path?: string[] };
 type SearchParams = Record<string, string | string[] | undefined>;
-type WebsiteRow = { origin: string };
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -41,7 +37,9 @@ function validateSiteId(site: string): string | null {
   return siteId;
 }
 
-function buildCleanPathname(path: string[] | undefined): { pathname: string } | { error: string } {
+function buildCleanPathname(
+  path: string[] | undefined,
+): { pathname: string } | { error: string } {
   if (!path?.length) return { pathname: "/" };
 
   const segments: string[] = [];
@@ -101,9 +99,7 @@ async function resolveAnnotatorRoute({
   const pathResult = buildCleanPathname(path);
   if ("error" in pathResult) return { ok: false, message: pathResult.error };
 
-  const state = await readSyncStreamState(session);
-  const row = findSyncStateRow<WebsiteRow>(state, "websites", "id", siteId);
-
+  const row = await findConfirmedWebsite(session, siteId);
   if (!row) return { ok: false, message: `Unknown site: ${siteId}` };
 
   const origin = cleanOrigin(row.origin);
@@ -140,8 +136,6 @@ export default async function SitePage({
   params: Promise<Params>;
   searchParams: Promise<SearchParams>;
 }) {
-  // Vinext currently resolves dynamic params to an object with a null
-  // prototype. Normalize both route inputs before crossing the RSC boundary.
   const resolvedParams = { ...(await params) };
   const resolvedSearchParams = { ...(await searchParams) };
   const resolvedRoute = await resolveAnnotatorRoute({

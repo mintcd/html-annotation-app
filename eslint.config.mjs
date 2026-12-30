@@ -11,7 +11,6 @@ export default defineConfig([
   globalIgnores([
     '.next/**',
     '.vinext/**',
-    '.sync-engine/**',
     '.wrangler/**',
     'build/**',
     'coverage/**',
@@ -19,10 +18,11 @@ export default defineConfig([
     'node_modules/**',
     'out/**',
     'app/api/**',
+    'components/design-system/**',
+    'components/text-editor/**',
+    'hooks/**',
     'public/sw.js',
-    'sync/*.generated.ts',
     'worker-configuration.d.ts',
-    'utils/engine.ts',
     '*.tsbuildinfo',
     'next-env.d.ts',
   ]),
@@ -37,7 +37,6 @@ export default defineConfig([
       '@next/next': next,
     },
     languageOptions: {
-      // Use the standalone parser so linting does not require the Next runtime.
       parser: tseslint.parser,
       parserOptions: {
         sourceType: 'module',
@@ -74,16 +73,38 @@ export default defineConfig([
   },
   ...tseslint.configs.recommended,
   {
-    name: 'annotation/typescript-overrides',
+    name: 'annotation/fcis-pure-core',
+    files: ['core/**/*.{ts,tsx,mts,cts}'],
     rules: {
-      '@typescript-eslint/no-unused-vars': 'warn',
-      '@typescript-eslint/no-unused-expressions': 'warn',
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            { group: ['react', 'react-*', 'next', 'next/*', 'cloudflare:*'], message: 'core/ is the pure Functional Core and must not import framework or platform runtime modules.' },
+            { group: ['@/shell/*', '**/shell/*', '@/components/*', '**/components/*', '@/lib/sync', '**/lib/sync*'], message: 'core/ must not depend on imperative shell or UI layers.' },
+          ],
+        },
+      ],
+      'no-restricted-globals': [
+        'error',
+        { name: 'window', message: 'core/ must not access browser globals; pass values from shell/.' },
+        { name: 'document', message: 'core/ must not access DOM globals; move DOM work to shell/dom/.' },
+        { name: 'navigator', message: 'core/ must not access navigator; pass values from shell/.' },
+        { name: 'localStorage', message: 'core/ must not access localStorage; inject storage in shell/.' },
+        { name: 'sessionStorage', message: 'core/ must not access sessionStorage; inject storage in shell/.' },
+        { name: 'indexedDB', message: 'core/ must not access indexedDB directly.' },
+        { name: 'caches', message: 'core/ must not access Cache Storage directly.' },
+        { name: 'fetch', message: 'core/ must not perform network I/O; move fetches to shell/.' },
+        { name: 'setTimeout', message: 'core/ must not schedule timers; return commands to shell/.' },
+        { name: 'setInterval', message: 'core/ must not schedule timers; return commands to shell/.' },
+      ],
     },
   },
   {
-    name: 'annotation/project-overrides',
+    name: 'annotation/typescript-overrides',
     rules: {
       '@typescript-eslint/no-unused-vars': 'off',
+      '@typescript-eslint/no-unused-expressions': 'warn',
     },
   },
 ]);

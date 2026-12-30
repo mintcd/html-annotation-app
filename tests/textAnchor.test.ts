@@ -7,7 +7,7 @@ import {
 import {
   createTextIndex,
   getRange,
-} from '../core/annotation/dom/index.ts';
+} from '../shell/dom/index.ts';
 
 class FakeText {
   parentElement: FakeElement;

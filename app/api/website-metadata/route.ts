@@ -5,8 +5,8 @@ import {
   fetchOutboundUrl,
   readResponseText,
   validateOutboundUrl,
-} from "@/core/net/outboundFetch";
-import { syncSessionFromRequest } from "@/core/persistence/syncIdentity";
+} from "@/shell/server/outboundFetch";
+import { syncSessionFromRequest } from "@/shell/server/auth";
 
 export const runtime = "edge";
 

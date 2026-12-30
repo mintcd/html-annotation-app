@@ -2,10 +2,11 @@ import { ReactNode } from 'react';
 import '../components/design-system/styles/tokens.css';
 import '../components/styles/global.css';
 
-import { SyncEngineProvider } from '../core/persistence';
+import { AuthSyncProvider } from '../shell/sync/AuthSyncProvider';
 import { Metadata } from 'next';
 import ServiceWorkerRegister from '../components/ServiceWorkerRegister';
 import OfflineBanner from '../components/OfflineBanner';
+import SyncRecoveryDialog from '../components/SyncRecoveryDialog';
 
 export const metadata: Metadata = {
   title: 'HTML Annotation App',
@@ -22,9 +23,10 @@ export default function RootLayout({ children }: {
   return (
     <html lang="en" suppressHydrationWarning>
       <body suppressHydrationWarning>
-        <SyncEngineProvider>
+        <AuthSyncProvider>
           {children}
-        </SyncEngineProvider>
+          <SyncRecoveryDialog />
+        </AuthSyncProvider>
         {/* PWA: register SW and show offline/online status */}
         <ServiceWorkerRegister />
         <OfflineBanner />

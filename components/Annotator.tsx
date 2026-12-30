@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback } from 'react';
-import { useAnnotationSession } from '../core/annotation/session/useAnnotationSession';
+import { useAnnotationSession } from '../shell/react/useAnnotationSession';
 import { AnnotationContext } from './Annotator.context';
 import {
   AnnotatorOverlayProvider,

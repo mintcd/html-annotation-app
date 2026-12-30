@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { navigateToFrameFragment, sameDocumentFragment, scrollToFrameFragment } from '../core/frame/fragments.ts';
+import { navigateToFrameFragment, sameDocumentFragment, scrollToFrameFragment } from '../shell/dom/fragments.ts';
 
 test('updates the parent anchor and scrolls the current frame without navigating away', () => {
   let requestedId = '';

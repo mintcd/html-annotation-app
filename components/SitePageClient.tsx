@@ -3,12 +3,10 @@
 import { useEffect, useState } from "react";
 import Annotator from "@/components/Annotator";
 import Loader from "@/components/Loader";
-import {
-  ensurePage,
-  useSyncRows,
-  useSyncRuntime,
-  useSyncStatus,
-} from "@/core/persistence";
+import { useDatabase, useLiveQuery, useSyncStatus } from "@/lib/sync";
+import { pageFromRow } from "@/core/domain/records";
+import { useAuthSession } from "@/shell/sync/AuthSyncProvider";
+import { ensurePage } from "@/shell/sync/syncWrites";
 
 type SitePageClientProps = {
   pageUrl: string;
@@ -18,30 +16,46 @@ type SitePageClientProps = {
   frameStorageSearch: string;
 };
 
-export default function SitePageClient({
+export default function SitePageClient(props: SitePageClientProps) {
+  const auth = useAuthSession();
+  if (!auth.sessionReady) return <Loader />;
+  if (!auth.session.authenticated) {
+    return <PageError message="Sign in before opening an annotated page." />;
+  }
+  return <AuthenticatedSitePageClient {...props} />;
+}
+
+function AuthenticatedSitePageClient({
   pageUrl,
   proxiedUrl,
   frameSiteId,
   frameStoragePath,
   frameStorageSearch,
 }: SitePageClientProps) {
-  const sync = useSyncStatus();
-  const runtime = useSyncRuntime();
-  const page = useSyncRows("pages");
-  const pageRow = page.data?.find((row) => row.url === pageUrl);
+  const db = useDatabase();
+  const { ready, status } = useSyncStatus();
+  const pageQuery = useLiveQuery((q) =>
+    q.from("Page").select().where("url", "=", pageUrl).limit(1),
+  );
+  const pageRow = pageQuery.rows[0] ? pageFromRow(pageQuery.rows[0]) : undefined;
   const [createError, setCreateError] = useState<{ url: string; message: string }>();
   const currentCreateError = createError?.url === pageUrl ? createError.message : undefined;
 
   useEffect(() => {
     let active = true;
-
-    if (page.loading || pageRow || sync.isSyncing) {
+    if (
+      !ready
+      || pageQuery.status !== "ready"
+      || !pageQuery.complete
+      || pageRow
+      || status.state === "syncing"
+    ) {
       return () => {
         active = false;
       };
     }
 
-    void ensurePage(pageUrl, '', runtime).catch((error) => {
+    void ensurePage(db, pageUrl, "").catch((error: unknown) => {
       if (!active) return;
       setCreateError({
         url: pageUrl,
@@ -52,28 +66,31 @@ export default function SitePageClient({
     return () => {
       active = false;
     };
-  }, [page.loading, pageRow, runtime, sync.isSyncing, pageUrl]);
+  }, [db, pageQuery.complete, pageQuery.status, pageRow, pageUrl, ready, status.state]);
 
-  if (page.loading || (!pageRow && sync.isSyncing))
+  if (!ready || pageQuery.status === "loading" || (!pageRow && (!pageQuery.complete || status.state === "syncing"))) {
     return <Loader />;
+  }
 
-  if (page.error)
-    return <PageError message={page.error} />;
+  if (pageQuery.error) {
+    return <PageError message={pageQuery.error.message} />;
+  }
 
-  if (currentCreateError)
+  if (currentCreateError) {
     return <PageError message={currentCreateError} />;
+  }
 
   if (!pageRow) return <Loader />;
 
   return (
     <Annotator
-      pageId={String(pageRow.id)}
+      pageId={pageRow.id}
       pageUrl={pageUrl}
       iframeUrl={proxiedUrl}
       frameSiteId={frameSiteId}
       frameStoragePath={frameStoragePath}
       frameStorageSearch={frameStorageSearch}
-      initialTitle={String(pageRow.title ?? '')}
+      initialTitle={pageRow.title}
     />
   );
 }

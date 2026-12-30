@@ -5,7 +5,7 @@ import {
   frameCacheName,
   normalizeFrameUrl,
   stableFrameId,
-} from '../core/frame/cache.ts';
+} from '../core/frame/cacheKey.ts';
 import {
   FRAME_CACHE_SCOPE_PARAM,
   stripFrameCacheScopeFromSearch,

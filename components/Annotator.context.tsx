@@ -10,24 +10,23 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { AnnotationSession } from "../core/annotation/session/useAnnotationSession";
+import type { AnnotationSession } from "../shell/react/useAnnotationSession";
+import { useDatabase, useLiveQuery, useSyncStatus } from "../lib/sync";
 import {
   FALLBACK_HIGHLIGHT_COLOR,
-  useHighlightColors,
-  useSyncRows,
-  useSyncRuntime,
-  useSyncStatus,
-} from "../core/persistence";
+  annotationFromRow,
+  pageNoteFromRow,
+  selectLatestPageNote,
+} from "../core/domain/records";
+import { useHighlightColors } from "../shell/sync/useHighlightColors";
 import {
-  createAnnotationRow,
-  deleteAnnotationRow,
-  deletePageNoteRow,
-  findPageNoteForPage,
-  normalizeAnnotationRow,
+  createAnnotation,
+  deleteAnnotation as deleteAnnotationRecord,
+  deletePageNote,
   syncTimestamp,
-  updateAnnotationRow,
-  upsertPageNoteRow,
-} from "../core/persistence";
+  updateAnnotation as updateAnnotationRecord,
+  upsertPageNote,
+} from "../shell/sync/syncWrites";
 
 type AnnotationUpdate = {
   id: string;
@@ -55,11 +54,16 @@ type AnnotationContextType = {
   highlightColors: HighlightColor[];
   currentHighlightColor: string;
   setCurrentHighlightColor: React.Dispatch<React.SetStateAction<string>>;
-  addAnnotation: (payload: { text: string; html: string; color: string; position: TextAnchor }) => Promise<Annotation>;
+  addAnnotation: (payload: {
+    text: string;
+    html: string;
+    color: string;
+    position: TextAnchor;
+  }) => Promise<Annotation>;
   deleteAnnotation: (id: string) => void;
   updateAnnotation: (params: AnnotationUpdate) => Promise<boolean>;
   updatePageNote: (content: string) => Promise<boolean>;
-  syncStatus: 'synced' | 'syncing' | 'pending';
+  syncStatus: "synced" | "syncing" | "pending";
   lastAutoSaveStatus: { success: boolean; message: string } | null;
 };
 
@@ -86,34 +90,43 @@ export function AnnotationContext({
   pageUrl,
   session,
 }: AnnotationContextProps) {
-  const [currentHighlightColor, setCurrentHighlightColor] = useState<string>(FALLBACK_HIGHLIGHT_COLOR);
-  const [lastAutoSaveStatus, setLastAutoSaveStatus] = useState<{ success: boolean; message: string } | null>(null);
+  const [currentHighlightColor, setCurrentHighlightColor] = useState<string>(
+    FALLBACK_HIGHLIGHT_COLOR,
+  );
+  const [lastAutoSaveStatus, setLastAutoSaveStatus] = useState<{
+    success: boolean;
+    message: string;
+  } | null>(null);
   const [initialMatchingComplete, setInitialMatchingComplete] = useState(false);
   const initialHighlightsApplied = useRef(false);
   const matchingGeneration = useRef(0);
-  const sync = useSyncStatus();
-  const runtime = useSyncRuntime();
-  const liveAnnotations = useSyncRows('annotations');
-  const livePageNotes = useSyncRows('page_notes');
+
+  const db = useDatabase();
+  const { ready, status } = useSyncStatus();
+  const liveAnnotations = useLiveQuery((q) =>
+    q.from("Annotation").select().where("page", "=", pageId),
+  );
+  const livePageNotes = useLiveQuery((q) =>
+    q.from("PageNote").select().where("page", "=", pageId),
+  );
   const highlightColors = useHighlightColors();
 
   const sourceAnnotations = useMemo(
-    () => liveAnnotations.data
-      ? liveAnnotations.data
-        .map((row) => normalizeAnnotationRow(row as unknown as Record<string, unknown>))
-        .filter((annotation) => annotation.page_id === pageId || annotation.page_id === pageUrl)
-      : initialAnnotations ?? EMPTY_ANNOTATIONS,
-    [initialAnnotations, liveAnnotations.data, pageId, pageUrl],
+    () =>
+      liveAnnotations.status === "ready"
+        ? liveAnnotations.rows.map(annotationFromRow)
+        : (initialAnnotations ?? EMPTY_ANNOTATIONS),
+    [initialAnnotations, liveAnnotations.rows, liveAnnotations.status],
   );
 
   const [annotations, setAnnotations] = useState<Annotation[]>(sourceAnnotations);
   const pageNote = useMemo(
-    () => findPageNoteForPage(
-      livePageNotes.data as unknown as Record<string, unknown>[] | undefined,
-      pageId,
-      pageUrl,
-    ),
-    [livePageNotes.data, pageId, pageUrl],
+    () =>
+      selectLatestPageNote(
+        livePageNotes.rows.map(pageNoteFromRow),
+        pageId,
+      ),
+    [livePageNotes.rows, pageId],
   );
 
   useEffect(() => {
@@ -125,7 +138,9 @@ export function AnnotationContext({
       highlightColors.data.length > 0
       && !highlightColors.data.some((color) => color.color === currentHighlightColor)
     ) {
-      setCurrentHighlightColor(highlightColors.data[0]?.color ?? FALLBACK_HIGHLIGHT_COLOR);
+      setCurrentHighlightColor(
+        highlightColors.data[0]?.color ?? FALLBACK_HIGHLIGHT_COLOR,
+      );
     }
   }, [currentHighlightColor, highlightColors.data]);
 
@@ -138,10 +153,13 @@ export function AnnotationContext({
     }
 
     if (
-      liveAnnotations.loading
+      liveAnnotations.status !== "ready"
+      || !liveAnnotations.complete
       || initialHighlightsApplied.current
       || !session.root
-    ) return;
+    ) {
+      return;
+    }
 
     initialHighlightsApplied.current = true;
     setInitialMatchingComplete(false);
@@ -152,150 +170,202 @@ export function AnnotationContext({
         setInitialMatchingComplete(true);
       }
     });
-  }, [liveAnnotations.loading, runtime, session, sourceAnnotations]);
+  }, [liveAnnotations.complete, liveAnnotations.status, session, sourceAnnotations]);
 
-  const contentSession = useMemo<AnnotationSession>(() => ({
-    ...session,
-    ready: session.ready && initialMatchingComplete,
-    root: initialMatchingComplete ? session.root : null,
-  }), [initialMatchingComplete, session]);
+  const contentSession = useMemo<AnnotationSession>(
+    () => ({
+      ...session,
+      ready: session.ready && initialMatchingComplete,
+      root: initialMatchingComplete ? session.root : null,
+    }),
+    [initialMatchingComplete, session],
+  );
 
-  const addAnnotation = useCallback(async (payload: { text: string; html: string; color: string; position: TextAnchor }): Promise<Annotation> => {
-    const { text, html, color, position } = payload;
-    const now = syncTimestamp();
+  const addAnnotation = useCallback(
+    async (payload: {
+      text: string;
+      html: string;
+      color: string;
+      position: TextAnchor;
+    }): Promise<Annotation> => {
+      const { text, html, color, position } = payload;
+      const now = syncTimestamp();
 
-    try {
-      const inserted = await createAnnotationRow({
-        page_id: pageId,
-        text,
-        html: html || null,
-        color,
-        comment: null,
-        created_at: now,
-        updated_at: now,
-        position,
-      }, runtime);
+      try {
+        const inserted = await createAnnotation(db, {
+          pageId,
+          text,
+          html: html || null,
+          color,
+          comment: null,
+          createdAt: now,
+          updatedAt: now,
+          position,
+        });
 
-      setAnnotations(prev => (
-        prev.some(ann => ann.id === inserted.id)
-          ? prev.map(ann => ann.id === inserted.id ? inserted : ann)
-          : [...prev, inserted]
-      ));
-      setLastAutoSaveStatus({ success: true, message: "Annotation queued (offline-first)" });
-      return inserted;
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      setLastAutoSaveStatus({ success: false, message: errorMessage });
-      console.error("Failed to queue annotation:", error);
-      throw error;
-    }
-  }, [pageId, runtime]);
-
-  const deleteAnnotation = useCallback(async (id: string) => {
-    session.removeHighlight(id);
-    setAnnotations(prev => prev.filter((a) => a.id !== id));
-
-    try {
-      await deleteAnnotationRow(id, runtime);
-      setLastAutoSaveStatus({ success: true, message: "Annotation delete queued" });
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      setLastAutoSaveStatus({ success: false, message: errorMessage });
-      console.error("Failed to queue delete annotation:", error);
-    }
-  }, [runtime, session]);
-
-  const updateAnnotation = useCallback(async (params: AnnotationUpdate) => {
-    const { id, comment, color, text, html, position } = params;
-
-    // If color is updated, also update DOM highlights immediately for UX.
-    if (color !== undefined) session.updateHighlightColor(id, color);
-
-    setAnnotations(prev => prev.map(ann => {
-      if (ann.id !== id) return ann;
-      const updated: Annotation = { ...ann, lastModified: Date.now() } as Annotation;
-      if (comment !== undefined) updated.comment = comment.trim() || undefined;
-      if (color !== undefined) updated.color = color;
-      if (text !== undefined) updated.text = text;
-      if (html !== undefined) updated.html = html;
-      if (position !== undefined) {
-        updated.position = position;
-        updated.text = position.exact;
+        setAnnotations((prev) =>
+          prev.some((ann) => ann.id === inserted.id)
+            ? prev.map((ann) => (ann.id === inserted.id ? inserted : ann))
+            : [...prev, inserted],
+        );
+        setLastAutoSaveStatus({
+          success: true,
+          message: "Annotation queued (offline-first)",
+        });
+        return inserted;
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : "Unknown error";
+        setLastAutoSaveStatus({ success: false, message: errorMessage });
+        console.error("Failed to queue annotation:", error);
+        throw error;
       }
-      return updated;
-    }));
+    },
+    [db, pageId],
+  );
 
-    try {
-      await updateAnnotationRow(id, {
-        text,
-        html,
-        position,
-        color,
-        comment: comment !== undefined ? comment.trim() || null : undefined,
-        updated_at: syncTimestamp(),
-      }, runtime);
-      setLastAutoSaveStatus({ success: true, message: "Annotation update queued" });
-      return true;
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      setLastAutoSaveStatus({ success: false, message: errorMessage });
-      console.error("Failed to queue annotation update:", error);
-      return false;
-    }
-  }, [runtime, session]);
+  const deleteAnnotation = useCallback(
+    async (id: string) => {
+      session.removeHighlight(id);
+      setAnnotations((prev) => prev.filter((a) => a.id !== id));
 
-  const updatePageNote = useCallback(async (content: string) => {
-    try {
-      const hasContent = content.trim().length > 0;
+      try {
+        await deleteAnnotationRecord(db, id);
+        setLastAutoSaveStatus({
+          success: true,
+          message: "Annotation delete queued",
+        });
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : "Unknown error";
+        setLastAutoSaveStatus({ success: false, message: errorMessage });
+        console.error("Failed to queue delete annotation:", error);
+      }
+    },
+    [db, session],
+  );
 
-      if (!hasContent) {
-        if (pageNote) {
-          await deletePageNoteRow(pageNote.id, runtime);
-        }
-        setLastAutoSaveStatus({ success: true, message: "Page note delete queued" });
+  const updateAnnotation = useCallback(
+    async (params: AnnotationUpdate) => {
+      const { id, comment, color, text, html, position } = params;
+
+      if (color !== undefined) session.updateHighlightColor(id, color);
+
+      setAnnotations((prev) =>
+        prev.map((ann) => {
+          if (ann.id !== id) return ann;
+          const updated: Annotation = { ...ann };
+          if (comment !== undefined) updated.comment = comment.trim() || undefined;
+          if (color !== undefined) updated.color = color;
+          if (text !== undefined) updated.text = text;
+          if (html !== undefined) updated.html = html;
+          if (position !== undefined) {
+            updated.position = position;
+            updated.text = position.exact;
+          }
+          return updated;
+        }),
+      );
+
+      try {
+        await updateAnnotationRecord(db, id, {
+          text,
+          html,
+          position,
+          color,
+          comment: comment !== undefined ? comment.trim() || null : undefined,
+          updatedAt: syncTimestamp(),
+        });
+        setLastAutoSaveStatus({
+          success: true,
+          message: "Annotation update queued",
+        });
         return true;
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : "Unknown error";
+        setLastAutoSaveStatus({ success: false, message: errorMessage });
+        console.error("Failed to queue annotation update:", error);
+        return false;
       }
+    },
+    [db, session],
+  );
 
-      await upsertPageNoteRow({
-        id: pageNote?.id,
-        page_id: pageId,
-        content,
-        format: pageNote?.format,
-      }, runtime);
-      setLastAutoSaveStatus({ success: true, message: "Page note update queued" });
-      return true;
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      setLastAutoSaveStatus({ success: false, message: errorMessage });
-      console.error("Failed to queue page note update:", error);
-      return false;
+  const updatePageNote = useCallback(
+    async (content: string) => {
+      try {
+        const hasContent = content.trim().length > 0;
+
+        if (!hasContent) {
+          if (pageNote) {
+            await deletePageNote(db, pageNote.id);
+          }
+          setLastAutoSaveStatus({
+            success: true,
+            message: "Page note delete queued",
+          });
+          return true;
+        }
+
+        await upsertPageNote(db, {
+          id: pageNote?.id,
+          pageId,
+          content,
+          format: pageNote?.format,
+        });
+        setLastAutoSaveStatus({
+          success: true,
+          message: "Page note update queued",
+        });
+        return true;
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : "Unknown error";
+        setLastAutoSaveStatus({ success: false, message: errorMessage });
+        console.error("Failed to queue page note update:", error);
+        return false;
+      }
+    },
+    [db, pageId, pageNote],
+  );
+
+  const syncStatus = useMemo<"synced" | "syncing" | "pending">(() => {
+    if (!ready || status.state === "syncing") return "syncing";
+    if (status.state === "error" || status.state === "offline" || status.pendingCount > 0) {
+      return "pending";
     }
-  }, [pageId, pageNote, runtime]);
+    return "synced";
+  }, [ready, status.pendingCount, status.state]);
 
-  const syncStatus = useMemo<'synced' | 'syncing' | 'pending'>(() => {
-    if (sync.isSyncing) return 'syncing';
-    if (sync.status === 'error' || sync.status === 'offline' || (sync.pendingCount ?? 0) > 0) return 'pending';
-    return 'synced';
-  }, [sync.isSyncing, sync.pendingCount, sync.status]);
-
-  const value = useMemo(() => ({
-    session: contentSession,
-    annotations,
-    pageNote,
-    pageUrl,
-    title: contentSession.title,
-    highlightColors: highlightColors.data,
-    currentHighlightColor,
-    setCurrentHighlightColor,
-    addAnnotation,
-    deleteAnnotation,
-    updateAnnotation,
-    updatePageNote,
-    syncStatus,
-    lastAutoSaveStatus,
-  }), [contentSession, annotations, pageUrl, highlightColors.data, currentHighlightColor,
-    setCurrentHighlightColor, addAnnotation, deleteAnnotation, updateAnnotation,
-    updatePageNote, pageNote, syncStatus, lastAutoSaveStatus]);
+  const value = useMemo(
+    () => ({
+      session: contentSession,
+      annotations,
+      pageNote,
+      pageUrl,
+      title: contentSession.title,
+      highlightColors: highlightColors.data,
+      currentHighlightColor,
+      setCurrentHighlightColor,
+      addAnnotation,
+      deleteAnnotation,
+      updateAnnotation,
+      updatePageNote,
+      syncStatus,
+      lastAutoSaveStatus,
+    }),
+    [
+      contentSession,
+      annotations,
+      pageNote,
+      pageUrl,
+      highlightColors.data,
+      currentHighlightColor,
+      addAnnotation,
+      deleteAnnotation,
+      updateAnnotation,
+      updatePageNote,
+      syncStatus,
+      lastAutoSaveStatus,
+    ],
+  );
 
   return (
     <AnnotationContextProvider value={value}>

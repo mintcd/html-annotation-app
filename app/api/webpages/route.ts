@@ -1,10 +1,7 @@
 import { scopedWebpageStorageKey, WebpageStorageKeyError } from "@/core/frame/pastedHtml";
-import { syncSessionFromRequest } from "@/core/persistence/syncIdentity";
-import {
-  findSyncStateRow,
-  readSyncStreamState,
-} from "@/core/persistence/syncServerState";
-import { getEnv } from "@/core/utils/env";
+import { syncSessionFromRequest } from "@/shell/server/auth";
+import { findConfirmedWebsite } from "@/shell/server/d1";
+import { getEnv } from "@/shell/server/env";
 
 export const runtime = "edge";
 
@@ -34,8 +31,7 @@ export async function POST(request: Request): Promise<Response> {
 
     const key = scopedWebpageStorageKey(session.userId, input.site, input.path, input.search);
     const env = getEnv();
-    const state = await readSyncStreamState(session);
-    const website = findSyncStateRow(state, "websites", "id", input.site);
+    const website = await findConfirmedWebsite(session, input.site);
 
     if (!website) {
       throw new PastedHtmlRequestError(`Unknown site: ${input.site}`, 404);

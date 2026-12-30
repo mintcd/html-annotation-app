@@ -15,7 +15,7 @@ import {
   highlightRange,
   convertRangeToHtml,
   removeHighlights,
-} from '../core/annotation/dom';
+} from '../shell/dom';
 
 type Boundary = 'start' | 'end';
 

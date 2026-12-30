@@ -8,7 +8,7 @@ import { Delete, Highlighter, Comment, Resize, Send } from "./icons";
 import { IconButton } from "./design-system/icon-button";
 import useMenuOnFocusStyles from "./styles/MenuOnFocus.styles";
 import AnnotationResizeHandles from "./AnnotationResizeHandles";
-import { FALLBACK_HIGHLIGHT_COLOR } from "@/core/persistence";
+import { FALLBACK_HIGHLIGHT_COLOR } from "@/core/domain/records";
 
 export default function FocusedAnnotationToolbar() {
   const { activeAnnotationId, setFocusedId } = useActiveAnnotationId();

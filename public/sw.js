@@ -12,25 +12,19 @@
  */
 
 // ─── Sync-engine worker ──────────────────────────────────────────────────
-import { createSyncWorkerHost } from '@mintcd/sync-engine/pwa/worker';
-import { createVinextWorkerOptions } from '@mintcd/sync-engine-vinext/worker';
-import { model } from '../sync/model.generated';
-import { runtime } from '../sync/runtime.generated';
+import { attachSyncWorker } from '@mintcd/sync-engine/worker';
+import syncConfig from '../sync.config.ts';
 
-const syncHost = createSyncWorkerHost({
-  ...createVinextWorkerOptions(model, runtime),
-  onError(error) {
-    console.warn('[sync-worker] Synchronization failed', error);
-  },
-});
-
-// The host claims only its versioned protocol and configured replica keys.
-// Its handlers attach their work with waitUntil before returning.
-self.addEventListener('message', (event) => {
-  syncHost.handleMessage(event);
-});
-self.addEventListener('sync', (event) => {
-  syncHost.handleSync(event);
+// attachSyncWorker handles only `message` (sync-engine:sync) and Background Sync
+// `sync` (sync-engine:<scope>) events against the shared IndexedDB `dbName`.
+// It never attaches a `fetch` listener, leaving Workbox and frame caches intact.
+attachSyncWorker(self, {
+  schema: syncConfig.schema,
+  dbName: syncConfig.dbName,
+  endpoint: syncConfig.endpoint,
+  replica: syncConfig.replica,
+  snapshotPageSize: syncConfig.snapshotPageSize,
+  credentials: 'same-origin',
 });
 
 // ─── Workbox — locally bundled, never from CDN ────────────────────────────

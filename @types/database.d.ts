@@ -4,17 +4,18 @@ type Website = {
   title?: string | null;
   created_at: string;
   updated_at: string;
-}
+};
 
 type Page = {
   id: string;
+  website_id?: string;
   url: string;
   title: string;
-  number_of_scripts: number;
-  number_of_annotations: number;
+  number_of_scripts?: number;
+  number_of_annotations?: number;
   created_at: string;
   updated_at: string;
-}
+};
 
 type PageNote = {
   id: string;
@@ -23,12 +24,12 @@ type PageNote = {
   format: string;
   created_at: string;
   updated_at: string;
-}
+};
 
 type HighlightColor = {
   color: string;
   semantics: string;
-}
+};
 
 type TextAnchor = {
   version: 1;
@@ -49,4 +50,4 @@ type Annotation = {
   comment?: string | null;
   created_at: string;
   updated_at: string;
-}
+};

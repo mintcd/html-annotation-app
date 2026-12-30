@@ -7,7 +7,7 @@ import useMenuStyles from "./styles/MenuOnRange.styles";
 import { useAnnotationContext } from "./Annotator.context";
 import { useDebouncedCallback, useMobile } from "@/hooks";
 import { useAnnotatorOverlayOptional } from "@/components/AnnotatorOverlay.context";
-import { cleanHtml, convertRangeToHtml, createTextAnchor, highlightRange } from "@/core/annotation/dom";
+import { cleanHtml, convertRangeToHtml, createTextAnchor, highlightRange } from "@/shell/dom";
 
 export default function SelectionToolbar() {
   const { currentHighlightColor } = useAnnotationContext();

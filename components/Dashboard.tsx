@@ -7,46 +7,53 @@ import {
   FiLogIn,
   FiUser,
   FiUserPlus,
-} from 'react-icons/fi';
-import ActionDialog from './ActionDialog';
-import { dashboardCss } from './styles/Dashboard.styles';
-import { normalizeUrl, toAnnotatorPath } from '../core/utils/url';
+} from "react-icons/fi";
+import ActionDialog from "./ActionDialog";
+import { dashboardCss } from "./styles/Dashboard.styles";
+import { normalizeUrl, toAnnotatorPath } from "../core/utils/url";
 import PageDetail from "./dashboard/PageDetail";
 import PageLibrary from "./dashboard/PageLibrary";
 import type { AnnotationPage, EditingCommentState } from "./dashboard/types";
 import { toAbsoluteUrl } from "./dashboard/utils";
+import { useDatabase, useLiveQuery, useSyncStatus } from "../lib/sync";
 import {
-  deleteAnnotationRow,
-  deletePageNoteRow,
-  deletePageRow,
+  annotationFromRow,
+  normalizeHexColor,
+  originForUrl,
+  pageFromRow,
+  pageNoteFromRow,
+  selectLatestPageNote,
+  websiteFromRow,
+} from "../core/domain/records";
+import {
+  buildPageDeletePlan,
+  composeLibraryPages,
+  filterLibraryPages,
+  indexPagesByNormalizedUrl,
+  type LibraryPageSummary,
+  type SiteMetadataEntry,
+} from "../core/domain/library";
+import { useAuthSession } from "../shell/sync/AuthSyncProvider";
+import { useHighlightColors } from "../shell/sync/useHighlightColors";
+import {
+  deleteAnnotation as deleteAnnotationRecord,
+  deleteHighlightColor as deleteHighlightColorRecord,
+  deletePageAtomically,
+  deletePageNote,
   ensurePage,
   ensureWebsiteAvailableForRoute,
-  findPageNoteForPage,
   findWebsiteByOrigin,
   getOrCreateWebsite,
-  normalizeAnnotationRow,
-  normalizePageNoteRow,
   syncTimestamp,
-  updateAnnotationRow,
-  updatePageRow,
-  updateWebsiteRow,
-  upsertPageNoteRow,
-  type AppSyncRuntime,
-  deleteHighlightColorRow,
-  useSyncRows,
-  useHighlightColors,
-  useSyncRuntime,
-  useSyncStatus,
-  normalizeHexColor,
-  upsertHighlightColorRow,
-} from '../core/persistence';
-import { deleteFrameBundle, ensureFrameCacheReady } from '../core/frame/cache';
-import { withFrameCacheScope } from '../core/frame/cacheScope';
-
-type SiteMetadata = {
-  title?: string;
-  logoUrl?: string;
-};
+  updateAnnotation,
+  updatePageTitle,
+  updateWebsiteTitle,
+  upsertHighlightColor,
+  upsertPageNote,
+  type AppDatabase,
+} from "../shell/sync/syncWrites";
+import { deleteFrameBundle, ensureFrameCacheReady } from "../shell/dom/frameCacheClient";
+import { withFrameCacheScope } from "../core/frame/cacheScope";
 
 type WebsiteMetadataResponse = {
   title?: unknown;
@@ -55,32 +62,31 @@ type WebsiteMetadataResponse = {
 
 async function navigateToPage(
   rawUrl: string,
-  runtime: AppSyncRuntime,
+  db: AppDatabase,
+  triggerSync: () => Promise<unknown>,
 ): Promise<void> {
   const absoluteUrl = toAbsoluteUrl(rawUrl);
-  if (!absoluteUrl) throw new Error('Please enter a valid URL');
+  if (!absoluteUrl) throw new Error("Please enter a valid URL");
 
   const sourceUrl = new URL(absoluteUrl);
-  const website = await getOrCreateWebsite(sourceUrl.origin, runtime);
-  await ensureWebsiteAvailableForRoute(website);
+  const website = await getOrCreateWebsite(db, sourceUrl.origin);
+  await ensureWebsiteAvailableForRoute(website, triggerSync);
   window.location.href = toAnnotatorPath(website.id, absoluteUrl);
 }
 
 export default function Dashboard() {
-  const sync = useSyncStatus();
+  const auth = useAuthSession();
 
-  if (!sync.sessionReady) {
+  if (!auth.sessionReady) {
     return <DashboardSessionLoading />;
   }
 
-  if (!sync.session.authenticated) {
-    return <AuthDashboard sync={sync} />;
+  if (!auth.session.authenticated) {
+    return <AuthDashboard refreshSession={auth.refreshSession} />;
   }
 
   return <AuthenticatedDashboard />;
 }
-
-type DashboardSync = ReturnType<typeof useSyncStatus>;
 
 function DashboardSessionLoading() {
   return (
@@ -104,10 +110,14 @@ function DashboardSessionLoading() {
   );
 }
 
-function AuthDashboard({ sync }: { sync: DashboardSync }) {
-  const [mode, setMode] = useState<'login' | 'signup'>('login');
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
+function AuthDashboard({
+  refreshSession,
+}: {
+  readonly refreshSession: () => Promise<unknown>;
+}) {
+  const [mode, setMode] = useState<"login" | "signup">("login");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -118,25 +128,25 @@ function AuthDashboard({ sync }: { sync: DashboardSync }) {
 
     try {
       const response = await fetch(`/api/auth/${mode}`, {
-        method: 'POST',
-        credentials: 'same-origin',
+        method: "POST",
+        credentials: "same-origin",
         headers: {
-          accept: 'application/json',
-          'content-type': 'application/json',
+          accept: "application/json",
+          "content-type": "application/json",
         },
         body: JSON.stringify({ username, password }),
       });
-      const body = await response.json().catch(() => ({})) as { error?: unknown };
+      const body = (await response.json().catch(() => ({}))) as { error?: unknown };
       if (!response.ok) {
         throw new Error(
-          typeof body.error === 'string'
+          typeof body.error === "string"
             ? body.error
             : `Authentication failed with HTTP ${response.status}`,
         );
       }
-      await sync.refreshSession();
+      await refreshSession();
     } catch (error) {
-      setAuthError(error instanceof Error ? error.message : 'Authentication failed');
+      setAuthError(error instanceof Error ? error.message : "Authentication failed");
     } finally {
       setSubmitting(false);
     }
@@ -160,12 +170,12 @@ function AuthDashboard({ sync }: { sync: DashboardSync }) {
           <div className="dashboard-auth-tabs" role="tablist" aria-label="Account mode">
             <button
               type="button"
-              className={`dashboard-auth-tab${mode === 'login' ? ' is-selected' : ''}`}
+              className={`dashboard-auth-tab${mode === "login" ? " is-selected" : ""}`}
               onClick={() => {
-                setMode('login');
+                setMode("login");
                 setAuthError(null);
               }}
-              aria-selected={mode === 'login'}
+              aria-selected={mode === "login"}
               role="tab"
             >
               <FiLogIn aria-hidden="true" />
@@ -173,12 +183,12 @@ function AuthDashboard({ sync }: { sync: DashboardSync }) {
             </button>
             <button
               type="button"
-              className={`dashboard-auth-tab${mode === 'signup' ? ' is-selected' : ''}`}
+              className={`dashboard-auth-tab${mode === "signup" ? " is-selected" : ""}`}
               onClick={() => {
-                setMode('signup');
+                setMode("signup");
                 setAuthError(null);
               }}
-              aria-selected={mode === 'signup'}
+              aria-selected={mode === "signup"}
               role="tab"
             >
               <FiUserPlus aria-hidden="true" />
@@ -208,7 +218,7 @@ function AuthDashboard({ sync }: { sync: DashboardSync }) {
                 <input
                   className="dashboard-input"
                   type="password"
-                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                  autoComplete={mode === "login" ? "current-password" : "new-password"}
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
                   required
@@ -227,8 +237,8 @@ function AuthDashboard({ sync }: { sync: DashboardSync }) {
               className="dashboard-button dashboard-button-primary"
               disabled={submitting}
             >
-              {mode === 'login' ? <FiLogIn aria-hidden="true" /> : <FiUserPlus aria-hidden="true" />}
-              {submitting ? 'Working...' : mode === 'login' ? 'Login' : 'Create account'}
+              {mode === "login" ? <FiLogIn aria-hidden="true" /> : <FiUserPlus aria-hidden="true" />}
+              {submitting ? "Working..." : mode === "login" ? "Login" : "Create account"}
             </button>
           </form>
         </section>
@@ -242,23 +252,31 @@ function AuthenticatedDashboard() {
   const [selectedUrl, setSelectedUrl] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
-  const sync = useSyncStatus();
-  const runtime = useSyncRuntime();
-  const pages = useSyncRows('pages');
-  const annotations = useSyncRows('annotations');
-  const pageNotes = useSyncRows('page_notes');
-  const websites = useSyncRows('websites');
+
+  const auth = useAuthSession();
+  const db = useDatabase();
+  const syncStatusHook = useSyncStatus();
+  const pagesQuery = useLiveQuery((q) => q.from("Page").select(), { syncOnMount: true });
+  const annotationsQuery = useLiveQuery((q) => q.from("Annotation").select());
+  const pageNotesQuery = useLiveQuery((q) => q.from("PageNote").select());
+  const websitesQuery = useLiveQuery((q) => q.from("Website").select());
   const highlightColors = useHighlightColors();
-  const [siteMetadataByOrigin, setSiteMetadataByOrigin] = useState<Record<string, SiteMetadata>>({});
+
+  const [siteMetadataByOrigin, setSiteMetadataByOrigin] = useState<Record<string, SiteMetadataEntry>>({});
   const metadataOriginsRef = useRef<Set<string>>(new Set());
+
+  const pages = useMemo(() => pagesQuery.rows.map(pageFromRow), [pagesQuery.rows]);
+  const annotations = useMemo(() => annotationsQuery.rows.map(annotationFromRow), [annotationsQuery.rows]);
+  const pageNotes = useMemo(() => pageNotesQuery.rows.map(pageNoteFromRow), [pageNotesQuery.rows]);
+  const websites = useMemo(() => websitesQuery.rows.map(websiteFromRow), [websitesQuery.rows]);
 
   useEffect(() => {
     void ensureFrameCacheReady();
   }, []);
 
   useEffect(() => {
-    for (const website of websites.data ?? []) {
-      const origin = toOrigin(String(website.origin));
+    for (const website of websites) {
+      const origin = originForUrl(website.origin);
       if (!origin || metadataOriginsRef.current.has(origin)) continue;
 
       metadataOriginsRef.current.add(origin);
@@ -270,79 +288,44 @@ function AuthenticatedDashboard() {
           }));
 
           const fetchedTitle = metadata.title?.trim();
-          const currentTitle = stringValue(website.title);
+          const currentTitle = website.title?.trim();
           if (!fetchedTitle || currentTitle) return;
 
           try {
-            await updateWebsiteRow(String(website.id), {
-              title: fetchedTitle,
-              updated_at: syncTimestamp(),
-            }, runtime);
+            await updateWebsiteTitle(db, website.id, fetchedTitle);
           } catch (error) {
-            console.warn('Failed to save fetched website title', error);
+            console.warn("Failed to save fetched website title", error);
           }
         })
         .catch((error) => {
-          console.debug('Failed to fetch website metadata', error);
+          console.debug("Failed to fetch website metadata", error);
           setSiteMetadataByOrigin((previous) => ({
             ...previous,
             [origin]: {},
           }));
         });
     }
-  }, [runtime, websites.data]);
+  }, [db, websites]);
 
-  const websitesByOrigin = useMemo(() => {
-    const map = new Map<string, Website>();
-    for (const website of websites.data ?? []) {
-      const origin = toOrigin(String(website.origin));
-      if (origin) map.set(origin, website as Website);
-    }
-    return map;
-  }, [websites.data]);
+  const annotationPages = useMemo<LibraryPageSummary[]>(
+    () =>
+      composeLibraryPages({
+        pages,
+        annotations,
+        pageNotes,
+        websites,
+        siteMetadataByOrigin,
+        logoProxyUrl: websiteLogoSrc,
+      }),
+    [annotations, pageNotes, pages, siteMetadataByOrigin, websites],
+  );
 
-  const annotationPages = useMemo<AnnotationPage[]>(() => {
-    const annotationRows = (annotations.data ?? []).map((row) =>
-      normalizeAnnotationRow(row as unknown as Record<string, unknown>),
-    );
-    const pageNoteRows = (pageNotes.data ?? []).map((row) =>
-      normalizePageNoteRow(row as unknown as Record<string, unknown>),
-    );
-
-    return (pages.data ?? []).map((page) => {
-      const pageAnnotations = annotationRows.filter((annotation) =>
-        annotation.page_id === page.id || annotation.page_id === page.url,
-      );
-      const pageNote = findPageNoteForPage(
-        pageNoteRows as unknown as Record<string, unknown>[],
-        String(page.id),
-        String(page.url),
-      );
-      const origin = toOrigin(page.url);
-      const website = origin ? websitesByOrigin.get(origin) : undefined;
-      const siteMetadata = origin ? siteMetadataByOrigin[origin] : undefined;
-      const siteTitle = stringValue(website?.title) ?? siteMetadata?.title;
-      const siteLogoSrc = siteMetadata?.logoUrl
-        ? websiteLogoSrc(siteMetadata.logoUrl)
-        : undefined;
-
-      return {
-        url: page.url,
-        filename: `${page.id}.json`,
-        timestamp: page.created_at,
-        title: page.title || undefined,
-        siteTitle,
-        siteLogoSrc,
-        count: pageAnnotations.length,
-        annotations: pageAnnotations,
-        pageNote,
-        blobUrl: '',
-        uploadedAt: page.updated_at,
-      };
-    }).sort((a, b) => String(b.uploadedAt).localeCompare(String(a.uploadedAt)));
-  }, [annotations.data, pageNotes.data, pages.data, siteMetadataByOrigin, websitesByOrigin]);
-
-  const dataError = pages.error || annotations.error || pageNotes.error || websites.error || highlightColors.error;
+  const dataError =
+    pagesQuery.error?.message
+    || annotationsQuery.error?.message
+    || pageNotesQuery.error?.message
+    || websitesQuery.error?.message
+    || highlightColors.error;
 
   const [deletingPages, setDeletingPages] = useState<Set<string>>(new Set());
   const [editingComment, setEditingComment] = useState<EditingCommentState | null>(null);
@@ -354,45 +337,30 @@ function AuthenticatedDashboard() {
     pageUrl: string;
     annotationId: string;
   } | null>(null);
-  const [enterUrl, setEnterUrl] = useState('');
+  const [enterUrl, setEnterUrl] = useState("");
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     const focusSearch = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         if (selectedUrl) setSelectedUrl(null);
         window.requestAnimationFrame(() => searchInputRef.current?.focus());
       }
     };
 
-    window.addEventListener('keydown', focusSearch);
-    return () => window.removeEventListener('keydown', focusSearch);
+    window.addEventListener("keydown", focusSearch);
+    return () => window.removeEventListener("keydown", focusSearch);
   }, [selectedUrl]);
 
-  const pagesByUrl = useMemo(() => {
-    const map: Record<string, AnnotationPage> = {};
-    annotationPages.forEach((page) => {
-      map[normalizeUrl(page.url)] = page;
-    });
-    return map;
-  }, [annotationPages]);
-
-  const filteredPages = useMemo(() => {
-    if (!searchQuery.trim()) return annotationPages;
-
-    const query = searchQuery.toLowerCase();
-    return annotationPages.filter((page) => {
-      if (page.title?.toLowerCase().includes(query)) return true;
-      if (page.siteTitle?.toLowerCase().includes(query)) return true;
-      if (page.url.toLowerCase().includes(query)) return true;
-
-      return page.annotations.some((annotation) =>
-        annotation.text?.toLowerCase().includes(query)
-        || annotation.comment?.toLowerCase().includes(query),
-      ) || Boolean(page.pageNote?.content.toLowerCase().includes(query));
-    });
-  }, [annotationPages, searchQuery]);
+  const pagesByUrl = useMemo(
+    () => indexPagesByNormalizedUrl(annotationPages),
+    [annotationPages],
+  );
+  const filteredPages = useMemo(
+    () => filterLibraryPages(annotationPages, searchQuery),
+    [annotationPages, searchQuery],
+  );
 
   const selectedPage = selectedUrl ? pagesByUrl[selectedUrl] ?? null : null;
   const totalAnnotations = annotationPages.reduce(
@@ -400,13 +368,13 @@ function AuthenticatedDashboard() {
     0,
   );
   const totalUrls = annotationPages.length;
-  const syncStatus = String(sync.status ?? 'ready');
+  const syncStatus = !syncStatusHook.ready ? "opening" : syncStatusHook.status.state;
   const normalizedSyncStatus = syncStatus.toLowerCase();
   const syncTone = /error|failed|offline/.test(normalizedSyncStatus)
-    ? 'is-error'
-    : /sync|push|pull|connect|load/.test(normalizedSyncStatus)
-      ? 'is-busy'
-      : '';
+    ? "is-error"
+    : /sync|open|load/.test(normalizedSyncStatus)
+      ? "is-busy"
+      : "";
 
   function deletePage(pageUrl: string, filename: string) {
     setDeletePagePrompt({ pageUrl, filename });
@@ -418,43 +386,33 @@ function AuthenticatedDashboard() {
     const { pageUrl } = deletePagePrompt;
     setDeletePagePrompt(null);
 
-    const pageToDelete = annotationPages.find((page) => page.url === pageUrl);
-    const pageRow = (pages.data ?? []).find((page) => page.url === pageUrl);
-    if (!pageToDelete || !pageRow) return;
+    const pageRow = pages.find((page) => page.url === pageUrl);
+    if (!pageRow) return;
 
     if (selectedUrl === normalizeUrl(pageUrl)) setSelectedUrl(null);
     setDeletingPages((previous) => new Set(previous).add(pageUrl));
 
     try {
-      for (const annotation of pageToDelete.annotations) {
-        await deleteAnnotationRow(annotation.id, runtime);
-      }
-      for (const note of (pageNotes.data ?? [])
-        .map((row) => normalizePageNoteRow(row as unknown as Record<string, unknown>))
-        .filter((note) => note.page_id === pageRow.id || note.page_id === pageUrl)) {
-        await deletePageNoteRow(note.id, runtime);
-      }
-      await deletePageRow(pageRow.id, runtime);
+      const plan = buildPageDeletePlan(pageRow.id, annotations, pageNotes);
+      await deletePageAtomically(db, plan);
 
       try {
         const sourceUrl = new URL(pageUrl);
-        const website = await findWebsiteByOrigin(sourceUrl.origin, runtime);
+        const website = await findWebsiteByOrigin(db, sourceUrl.origin);
         if (website) {
-          const pathname = sourceUrl.pathname === '/' ? '' : sourceUrl.pathname;
+          const pathname = sourceUrl.pathname === "/" ? "" : sourceUrl.pathname;
           await deleteFrameBundle(
             withFrameCacheScope(
               `/frame/${website.id}${pathname}${sourceUrl.search}`,
-              sync.session.userId,
+              auth.session.userId,
             ),
           );
         }
       } catch (cacheError) {
-        // The synced page deletion is authoritative. A cache cleanup failure
-        // should not make the user repeat it.
-        console.warn('Failed to remove the saved page bundle', cacheError);
+        console.warn("Failed to remove the saved page bundle", cacheError);
       }
     } catch (error) {
-      alert(`Error deleting page: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      alert(`Error deleting page: ${error instanceof Error ? error.message : "Unknown error"}`);
     } finally {
       setDeletingPages((previous) => {
         const next = new Set(previous);
@@ -479,21 +437,21 @@ function AuthenticatedDashboard() {
       (annotation) => annotation.id === annotationId,
     );
     if (!pageToUpdate || !annotationToDelete) {
-      alert('Annotation not found');
+      alert("Annotation not found");
       return;
     }
 
     try {
-      await deleteAnnotationRow(annotationId, runtime);
+      await deleteAnnotationRecord(db, annotationId);
     } catch (error) {
-      alert(`Error deleting annotation: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      alert(`Error deleting annotation: ${error instanceof Error ? error.message : "Unknown error"}`);
     }
   }
 
   function startEditingComment(
     pageUrl: string,
     annotationId: string,
-    currentComment = '',
+    currentComment = "",
   ) {
     setEditingComment({ pageUrl, annotationId, comment: currentComment });
   }
@@ -509,87 +467,73 @@ function AuthenticatedDashboard() {
     setEditingComment(null);
 
     try {
-      await updateAnnotationRow(edit.annotationId, {
+      await updateAnnotation(db, edit.annotationId, {
         comment: edit.comment.trim() || null,
-        updated_at: syncTimestamp(),
-      }, runtime);
+        updatedAt: syncTimestamp(),
+      });
     } catch (error) {
-      alert(`Error saving comment: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      alert(`Error saving comment: ${error instanceof Error ? error.message : "Unknown error"}`);
     }
   }
 
   async function savePageTitle(pageUrl: string, title: string) {
     const normalizedPageUrl = normalizeUrl(pageUrl);
-    const pageRow = (pages.data ?? []).find((page) => normalizeUrl(page.url) === normalizedPageUrl);
-    if (!pageRow) {
-      throw new Error('Page not found');
-    }
+    const pageRow = pages.find((page) => normalizeUrl(page.url) === normalizedPageUrl);
+    if (!pageRow) throw new Error("Page not found");
 
-    await updatePageRow(String(pageRow.id), {
-      title: title.trim(),
-      updated_at: syncTimestamp(),
-    }, runtime);
+    await updatePageTitle(db, pageRow.id, title.trim());
   }
 
   async function savePageNote(pageUrl: string, content: string) {
     const normalizedPageUrl = normalizeUrl(pageUrl);
-    const pageRow = (pages.data ?? []).find((page) => normalizeUrl(page.url) === normalizedPageUrl);
-    if (!pageRow) {
-      throw new Error('Page not found');
-    }
+    const pageRow = pages.find((page) => normalizeUrl(page.url) === normalizedPageUrl);
+    if (!pageRow) throw new Error("Page not found");
 
-    const existingNote = findPageNoteForPage(
-      pageNotes.data as unknown as Record<string, unknown>[] | undefined,
-      String(pageRow.id),
-      String(pageRow.url),
-    );
+    const existingNote = selectLatestPageNote(pageNotes, pageRow.id);
 
     if (content.trim().length === 0) {
       if (existingNote) {
-        await deletePageNoteRow(existingNote.id, runtime);
+        await deletePageNote(db, existingNote.id);
       }
       return;
     }
 
-    await upsertPageNoteRow({
+    await upsertPageNote(db, {
       id: existingNote?.id,
-      page_id: String(pageRow.id),
+      pageId: pageRow.id,
       content,
       format: existingNote?.format,
-    }, runtime);
+    });
   }
 
   async function saveHighlightColor(input: HighlightColor, previousColor?: string) {
     const color = normalizeHexColor(input.color);
     const semantics = input.semantics.trim();
-    if (!color) throw new Error('Enter a valid hex color.');
-    if (!semantics) throw new Error('Enter color semantics.');
+    if (!color) throw new Error("Enter a valid hex color.");
+    if (!semantics) throw new Error("Enter color semantics.");
 
-    await upsertHighlightColorRow({ color, semantics }, runtime, {
-      flush: previousColor && previousColor !== color ? 'none' : 'await',
-    });
-    if (previousColor && previousColor !== color) {
-      await deleteHighlightColorRow(previousColor, runtime, { flush: 'await' });
-    }
+    await upsertHighlightColor(db, { color, semantics }, previousColor);
+    await syncStatusHook.sync();
   }
 
   async function deleteHighlightColor(color: string) {
     if (highlightColors.data.length <= 1) {
-      throw new Error('Keep at least one highlight color.');
+      throw new Error("Keep at least one highlight color.");
     }
-    await deleteHighlightColorRow(color, runtime, { flush: 'await' });
+    await deleteHighlightColorRecord(db, color);
+    await syncStatusHook.sync();
   }
 
   async function saveAndNavigateToPage(rawUrl: string) {
     try {
       const absoluteUrl = toAbsoluteUrl(rawUrl);
-      if (!absoluteUrl) throw new Error('Please enter a valid URL');
+      if (!absoluteUrl) throw new Error("Please enter a valid URL");
       const normalized = normalizeUrl(absoluteUrl);
 
-      await ensurePage(normalized, '', runtime);
-      await navigateToPage(absoluteUrl, runtime);
+      await ensurePage(db, normalized, "");
+      await navigateToPage(absoluteUrl, db, syncStatusHook.sync);
     } catch (error) {
-      alert(`Error opening page: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      alert(`Error opening page: ${error instanceof Error ? error.message : "Unknown error"}`);
     }
   }
 
@@ -605,34 +549,42 @@ function AuthenticatedDashboard() {
     setSignOutError(null);
 
     try {
-      const response = await fetch('/api/auth/logout', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { accept: 'application/json' },
+      const response = await fetch("/api/auth/logout", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { accept: "application/json" },
       });
 
-      const body = await response.json().catch(() => ({})) as { error?: unknown };
+      const body = (await response.json().catch(() => ({}))) as { error?: unknown };
       if (!response.ok) {
         throw new Error(
-          typeof body.error === 'string'
+          typeof body.error === "string"
             ? body.error
             : `Logout failed with HTTP ${response.status}`,
         );
       }
 
-      await sync.refreshSession();
+      await auth.refreshSession();
     } catch (error) {
-      setSignOutError(error instanceof Error ? error.message : 'Unable to log out');
+      setSignOutError(error instanceof Error ? error.message : "Unable to log out");
     } finally {
       setSigningOut(false);
     }
   }
 
+  const loading =
+    !syncStatusHook.ready
+    || pagesQuery.status === "loading"
+    || annotationsQuery.status === "loading"
+    || pageNotesQuery.status === "loading"
+    || websitesQuery.status === "loading"
+    || highlightColors.loading;
+
   useEffect(() => {
-    if (selectedUrl && !pages.loading && !annotations.loading && !selectedPage) {
+    if (selectedUrl && pagesQuery.status === "ready" && annotationsQuery.status === "ready" && !selectedPage) {
       setSelectedUrl(null);
     }
-  }, [annotations.loading, pages.loading, selectedPage, selectedUrl]);
+  }, [annotationsQuery.status, pagesQuery.status, selectedPage, selectedUrl]);
 
   return (
     <div className="dashboard-shell">
@@ -640,7 +592,7 @@ function AuthenticatedDashboard() {
 
       {dataError && (
         <div className="dashboard-error" role="alert">
-          <strong>Local data is unavailable.</strong>{' '}
+          <strong>Local data is unavailable.</strong>{" "}
           {String(dataError)}
         </div>
       )}
@@ -667,12 +619,12 @@ function AuthenticatedDashboard() {
             totalAnnotations={totalAnnotations}
             totalUrls={totalUrls}
             searchQuery={searchQuery}
-            loading={pages.loading || annotations.loading || pageNotes.loading || websites.loading || highlightColors.loading}
+            loading={loading}
             enterUrl={enterUrl}
             searchInputRef={searchInputRef}
             syncStatus={syncStatus}
             syncTone={syncTone}
-            accountLabel={sync.session.username ?? String(sync.session.userId)}
+            accountLabel={auth.session.username ?? String(auth.session.userId)}
             signingOut={signingOut}
             signOutError={signOutError}
             highlightColors={highlightColors.data}
@@ -695,8 +647,8 @@ function AuthenticatedDashboard() {
         <ActionDialog
           message={`Are you sure you want to delete all annotations for "${deletePagePrompt.pageUrl}"? This action cannot be undone.`}
           actions={[
-            { label: 'Cancel', action: () => setDeletePagePrompt(null), variant: 'secondary' },
-            { label: 'Delete', action: confirmDeletePage, variant: 'destructive' },
+            { label: "Cancel", action: () => setDeletePagePrompt(null), variant: "secondary" },
+            { label: "Delete", action: confirmDeletePage, variant: "destructive" },
           ]}
           onClose={() => setDeletePagePrompt(null)}
         />
@@ -706,8 +658,8 @@ function AuthenticatedDashboard() {
         <ActionDialog
           message="Are you sure you want to delete this annotation? This action cannot be undone."
           actions={[
-            { label: 'Cancel', action: () => setDeleteAnnotationPrompt(null), variant: 'secondary' },
-            { label: 'Delete', action: confirmDeleteAnnotation, variant: 'destructive' },
+            { label: "Cancel", action: () => setDeleteAnnotationPrompt(null), variant: "secondary" },
+            { label: "Delete", action: confirmDeleteAnnotation, variant: "destructive" },
           ]}
           onClose={() => setDeleteAnnotationPrompt(null)}
         />
@@ -716,35 +668,27 @@ function AuthenticatedDashboard() {
   );
 }
 
-async function fetchWebsiteMetadata(origin: string): Promise<SiteMetadata> {
+async function fetchWebsiteMetadata(origin: string): Promise<SiteMetadataEntry> {
   const params = new URLSearchParams({ origin });
   const response = await fetch(`/api/website-metadata?${params.toString()}`, {
-    cache: 'no-store',
-    credentials: 'same-origin',
-    headers: { accept: 'application/json' },
+    cache: "no-store",
+    credentials: "same-origin",
+    headers: { accept: "application/json" },
   });
 
   if (!response.ok) {
     return {};
   }
 
-  const body = await response.json().catch(() => ({})) as WebsiteMetadataResponse;
+  const body = (await response.json().catch(() => ({}))) as WebsiteMetadataResponse;
   return {
     title: stringValue(body.title),
     logoUrl: stringValue(body.logoUrl),
   };
 }
 
-function toOrigin(rawUrl: string): string | null {
-  try {
-    return new URL(rawUrl).origin;
-  } catch {
-    return null;
-  }
-}
-
 function stringValue(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
 function websiteLogoSrc(logoUrl: string): string {

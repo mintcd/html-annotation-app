@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { fetchOutboundUrl } from '../core/net/outboundFetch.ts';
+import { fetchOutboundUrl } from '../shell/server/outboundFetch.ts';
 
 test('reports the final response URL after an automatic trailing-slash redirect', async () => {
   const response = new Response('<html></html>', {

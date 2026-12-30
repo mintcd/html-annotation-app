@@ -2,7 +2,6 @@ import { defineConfig } from "vite";
 import vinext, { type NextConfig } from "vinext";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { VitePWA } from 'vite-plugin-pwa';
-import { syncEngineVinext } from "@mintcd/sync-engine-vinext/vite";
 
 export const nextConfig = {
   reactStrictMode: false,
@@ -31,7 +30,6 @@ export default defineConfig({
     },
   },
   plugins: [
-    syncEngineVinext(),
     vinext(),
     cloudflare({
       viteEnvironment: {

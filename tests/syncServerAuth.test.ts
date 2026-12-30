@@ -1,40 +1,95 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SyncHttpError } from "@mintcd/sync-engine/transport/http-server";
-import { resolveSyncRequestContext } from "../core/persistence/syncServerAuth.ts";
+import { authorize } from "../authorize.ts";
+import { evaluateSyncAuthorization } from "../core/auth/syncServerAuth.ts";
 
-const origin = "https://annotation.test";
-const scope = { protocolVersion: 1, contractVersion: "html-annotation/2", streamId: "user:alice" } as const;
-
-function request(headers: HeadersInit = {}) {
-  return new Request(`${origin}/api/sync`, {
+function syncRequest(headers: Record<string, string>) {
+  return new Request("https://app.example/api/sync", {
     method: "POST",
-    headers: { origin, cookie: "html_annotation_user_id=alice", ...headers },
+    headers,
   });
 }
 
-function denied(status: number, code: string) {
-  return (error: unknown) => error instanceof SyncHttpError && error.status === status && error.code === code;
-}
-
-test("authorizes the existing cookie session and its own stream", () => {
-  assert.deepEqual(resolveSyncRequestContext(request(), scope), {
-    streamId: "user:alice", context: { userId: "alice" },
+test("authorizes same-origin cookie session for its own scope", async () => {
+  const req = syncRequest({
+    cookie: "html_annotation_user_id=alice",
+    origin: "https://app.example",
+    "sec-fetch-site": "same-origin",
   });
+  const op = { kind: "pull" as const, scope: "user:alice", streams: [], afterSeq: 0 };
+
+  const decision = evaluateSyncAuthorization({
+    requestUrl: req.url,
+    cookieHeader: req.headers.get("cookie"),
+    originHeader: req.headers.get("origin"),
+    secFetchSiteHeader: req.headers.get("sec-fetch-site"),
+    operation: op,
+  });
+  assert.equal(decision.ok, true);
+  assert.equal(await authorize(req, op, {}), true);
 });
 
-test("requires a cookie session even when a public identity header is supplied", () => {
-  assert.throws(() => resolveSyncRequestContext(request({ cookie: "", "x-html-annotation-user-id": "alice" }), scope), denied(401, "unauthenticated"));
-  assert.throws(() => resolveSyncRequestContext(request({ cookie: "html_annotation_user_id=%zz" }), scope), denied(401, "unauthenticated"));
-});
+test("rejects missing cookie or public identity header spoof", async () => {
+  const req = syncRequest({
+    "x-html-annotation-user-id": "alice",
+    origin: "https://app.example",
+    "sec-fetch-site": "same-origin",
+  });
+  const op = { kind: "pull" as const, scope: "user:alice", streams: [], afterSeq: 0 };
 
-test("cannot select another user's stream with an identity header", () => {
-  assert.throws(() => resolveSyncRequestContext(request({ "x-html-annotation-user-id": "bob" }), { ...scope, streamId: "user:bob" }), denied(403, "stream-denied"));
-});
-
-test("rejects foreign, missing and cross-site request origins", () => {
-  const origins: HeadersInit[] = [{ origin: "https://foreign.test" }, { origin: "" }, { "sec-fetch-site": "cross-site" }];
-  for (const headers of origins) {
-    assert.throws(() => resolveSyncRequestContext(request(headers), scope), denied(403, "origin-denied"));
+  const decision = evaluateSyncAuthorization({
+    requestUrl: req.url,
+    cookieHeader: req.headers.get("cookie"),
+    originHeader: req.headers.get("origin"),
+    secFetchSiteHeader: req.headers.get("sec-fetch-site"),
+    operation: op,
+  });
+  assert.equal(decision.ok, false);
+  if (!decision.ok) {
+    assert.equal(decision.status, 401);
+    assert.equal(decision.code, "unauthenticated");
   }
+  assert.equal(await authorize(req, op, {}), false);
+});
+
+test("rejects cross-origin or cross-site requests", async () => {
+  const crossOrigin = syncRequest({
+    cookie: "html_annotation_user_id=alice",
+    origin: "https://evil.example",
+    "sec-fetch-site": "same-origin",
+  });
+  const crossSite = syncRequest({
+    cookie: "html_annotation_user_id=alice",
+    origin: "https://app.example",
+    "sec-fetch-site": "cross-site",
+  });
+  const op = { kind: "pull" as const, scope: "user:alice", streams: [], afterSeq: 0 };
+
+  assert.equal(await authorize(crossOrigin, op, {}), false);
+  assert.equal(await authorize(crossSite, op, {}), false);
+});
+
+test("rejects cross-stream operation or mismatched transaction scope in push", async () => {
+  const req = syncRequest({
+    cookie: "html_annotation_user_id=alice",
+    origin: "https://app.example",
+    "sec-fetch-site": "same-origin",
+  });
+
+  const wrongStream = { kind: "pull" as const, scope: "user:bob", streams: [], afterSeq: 0 };
+  assert.equal(await authorize(req, wrongStream, {}), false);
+
+  const mismatchedPush = {
+    kind: "push" as const,
+    scope: "user:alice",
+    transactions: [
+      {
+        meta: { scope: "user:bob", origin: "r1", originSeq: 1, txId: "t1" },
+        guards: [],
+        effects: [],
+        digest: new Uint8Array(32),
+      },
+    ],
+  };
+  assert.equal(await authorize(req, mismatchedPush, {}), false);
 });

@@ -1,19 +1,13 @@
-import { syncSessionFromRequest } from "@/core/persistence/syncIdentity";
-import {
-  getSyncStateRows,
-  readSyncStreamState,
-} from "@/core/persistence/syncServerState";
+import { syncSessionFromRequest } from "@/shell/server/auth";
+import { readConfirmedWebsites } from "@/shell/server/d1";
 
 export const runtime = "edge";
-
-type WebsiteRow = Website & Record<string, unknown>;
 
 export async function GET(request: Request): Promise<Response> {
   const url = new URL(request.url);
   const id = url.searchParams.get("id");
   const session = syncSessionFromRequest(request);
-  const state = await readSyncStreamState(session);
-  const rows = getSyncStateRows<WebsiteRow>(state, "websites");
+  const rows = await readConfirmedWebsites(session);
   const filtered = id === null
     ? rows
     : rows.filter((row) => String(row.id) === id);

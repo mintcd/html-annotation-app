@@ -1,4 +1,4 @@
-import { syncSessionFromRequest } from "@/core/persistence/syncIdentity";
+import { syncSessionFromRequest } from "@/shell/server/auth";
 import { findUserById } from "../_shared";
 
 export const runtime = "edge";
