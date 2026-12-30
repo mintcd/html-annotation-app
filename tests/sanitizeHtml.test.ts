@@ -4,7 +4,7 @@ import test from 'node:test';
 import {
   sanitizeAnnotationHref,
   sanitizeAnnotationHtml,
-} from '../core/annotation/dom/sanitizeHtml.ts';
+} from '../src/core/annotation/dom/sanitizeHtml.ts';
 
 test('keeps only safe excerpt elements and strips attributes by default', () => {
   assert.equal(

@@ -5,9 +5,9 @@ import { Highlighter } from "./icons";
 import { Button } from "./design-system/button";
 import useMenuStyles from "./styles/MenuOnRange.styles";
 import { useAnnotationContext } from "./Annotator.context";
-import { useDebouncedCallback, useMobile } from "@/hooks";
+import { useDebouncedCallback, useMobile } from "@/src/hooks";
 import { useAnnotatorOverlayOptional } from "@/components/AnnotatorOverlay.context";
-import { cleanHtml, convertRangeToHtml, createTextAnchor, highlightRange } from "@/shell/dom";
+import { cleanHtml, convertRangeToHtml, createTextAnchor, highlightRange } from "@/src/browser";
 
 export default function SelectionToolbar() {
   const { currentHighlightColor } = useAnnotationContext();

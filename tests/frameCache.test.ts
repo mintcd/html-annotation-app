@@ -5,12 +5,12 @@ import {
   frameCacheName,
   normalizeFrameUrl,
   stableFrameId,
-} from '../core/frame/cacheKey.ts';
+} from '../src/core/frame/cacheKey.ts';
 import {
   FRAME_CACHE_SCOPE_PARAM,
   stripFrameCacheScopeFromSearch,
   withFrameCacheScope,
-} from '../core/frame/cacheScope.ts';
+} from '../src/core/frame/cacheScope.ts';
 
 test('normalizes frame cache keys to absolute URLs without fragments', () => {
   assert.equal(

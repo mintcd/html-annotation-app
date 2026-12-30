@@ -1,6 +1,6 @@
 # System architecture and data model
 
-The [requirements](../1-requirements/srs.md) specify an offline-first web-page library and annotation workspace backed by Cloudflare Workers, D1, and R2. The codebase is organized around **Functional Core, Imperative Shell (FCIS)** — enforced mechanically in [eslint.config.mjs](../../eslint.config.mjs) — with pure logic in `core/` and thin I/O, DOM, React, and platform adapters in `shell/`, `app/`, `components/`, `lib/sync.ts`, and `public/sw.js`.
+The [requirements](../1-requirements/srs.md) specify an offline-first web-page library and annotation workspace backed by Cloudflare Workers, D1, and R2. The codebase is organized around **Functional Core, Runtime Adapters & Frame Plugins** — enforced mechanically in [eslint.config.mjs](../../eslint.config.mjs) — with 100% pure logic in `src/core/`, runtime adapters in `src/browser/`, `src/server/`, and `src/sync/`, modular frame feature plugins in `src/plugins/`, and UI/routes in `app/`, `components/`, `lib/sync.ts`, and `public/sw.js`.
 
 Deep subsystem models live in [Annotation anchoring](./2-annotation-anchoring-model.md), [Frame proxy and caching](./3-frame-proxy-and-caching.md), and [Sync, auth, and recovery](./4-sync-auth-and-recovery.md).
 
@@ -8,14 +8,15 @@ Deep subsystem models live in [Annotation anchoring](./2-annotation-anchoring-mo
 
 ```mermaid
 flowchart TD
-    UI["Dashboard & Annotator UI<br/>app/ · components/ · shell/react/"]
-    Core["Functional Core (Pure)<br/>core/domain · core/annotation · core/frame · core/auth"]
-    SyncHooks["Generated v3 Sync Hooks<br/>lib/sync.ts · shell/sync/"]
+    UI["Dashboard & Annotator UI<br/>app/ · components/ · src/browser/"]
+    Core["Functional Core (Pure)<br/>src/core/domain · annotation · frame · auth"]
+    Plugins["Frame Plugins<br/>src/plugins/ (dark-mode · reading-mode · external-links · paste-html · cookie-cleanup)"]
+    SyncHooks["Generated v3 Sync Hooks<br/>lib/sync.ts · src/sync/"]
     Replica["IndexedDB Replica<br/>dbName: html-annotation · scope: user:id"]
-    Frame["Same-Origin Iframe<br/>shell/dom/ + highlight spans"]
+    Frame["Same-Origin Iframe<br/>src/browser/ + highlight spans"]
     SW["Application Service Worker<br/>public/sw.js (attachSyncWorker + Workbox + Frame Cache)"]
     Cache["Cache Storage<br/>shell · static · annotation-frame-v2-*"]
-    Middleware["Vinext Middleware<br/>proxy.ts · core/frame/routing.ts"]
+    Middleware["Vinext Middleware<br/>proxy.ts · src/core/frame/routing.ts"]
     Routes["Frame & Asset Proxy Routes<br/>/frame/{site}/... · /proxy/{site}/..."]
     SyncAPI["POST /api/sync & Auth Routes<br/>authorize.ts · app/api/auth/*"]
     D1["Cloudflare D1 (DB)<br/>app_* · sync_* · users"]
@@ -23,6 +24,7 @@ flowchart TD
     Upstream["Upstream Source Websites"]
 
     UI --> Core
+    UI --> Plugins --> Frame
     UI --> SyncHooks --> Replica
     UI --> Frame
     Frame --> Cache
@@ -42,18 +44,19 @@ flowchart TD
 
 | Boundary | Layer | Responsibility | Primary entry points |
 | --- | --- | --- | --- |
-| Domain records, library & migration | Pure Core | Record normalizers/builders, hex/URL validation, library composition/search, atomic delete plans, v2→v3 migration planner | [core/domain/records.ts](../../core/domain/records.ts), [core/domain/library.ts](../../core/domain/library.ts), [core/domain/v2Migration.ts](../../core/domain/v2Migration.ts), [core/utils/url.ts](../../core/utils/url.ts) |
-| Annotation anchoring & session state | Pure Core | `TextAnchor` matching, excerpt HTML sanitizer, title adoption, bounded retry/debounce state machine | [core/annotation/model/index.ts](../../core/annotation/model/index.ts), [core/annotation/dom/sanitizeHtml.ts](../../core/annotation/dom/sanitizeHtml.ts), [core/annotation/session/title.ts](../../core/annotation/session/title.ts), [core/annotation/sessionState.ts](../../core/annotation/sessionState.ts) |
-| Frame rewriting, routing & cache keys | Pure Core | Fetched/stored HTML transforms, URL/CSS rewriting, source bases, R2 key normalization, middleware routing, frame cache key hashing, outbound URL policy | [core/frame/transformHtml.ts](../../core/frame/transformHtml.ts), [core/frame/rewriteHtml.ts](../../core/frame/rewriteHtml.ts), [core/frame/proxyCss.ts](../../core/frame/proxyCss.ts), [core/frame/routing.ts](../../core/frame/routing.ts), [core/frame/cacheKey.ts](../../core/frame/cacheKey.ts), [core/frame/outboundPolicy.ts](../../core/frame/outboundPolicy.ts) |
-| Sync identity, auth & error policy | Pure Core | Cookie/stream identity parsing, fail-closed sync authorization rules, local-vs-server error classification | [core/auth/syncIdentity.ts](../../core/auth/syncIdentity.ts), [core/auth/syncServerAuth.ts](../../core/auth/syncServerAuth.ts), [core/auth/syncRecovery.ts](../../core/auth/syncRecovery.ts) |
-| Browser DOM & cache adapters | Imperative Shell | `TextIndex` DOM walk, range wrapping, effect-returning `applyAnnotationHighlights()`, frame preparation, reading/dark mode, SW frame cache RPC, snapshot IDB | [shell/dom/dom.ts](../../shell/dom/dom.ts), [shell/dom/highlights.ts](../../shell/dom/highlights.ts), [shell/dom/frameRuntime.ts](../../shell/dom/frameRuntime.ts), [shell/dom/frameCacheClient.ts](../../shell/dom/frameCacheClient.ts), [shell/dom/snapshotStore.ts](../../shell/dom/snapshotStore.ts) |
-| Sync, auth & React shells | Imperative Shell | Shared `sync.config.ts`, generated `lib/sync.ts`, `AuthSyncProvider`, typed writes, palette seeding, verified IndexedDB reset, annotation session hook | [sync.config.ts](../../sync.config.ts), [lib/sync.ts](../../lib/sync.ts), [shell/sync/AuthSyncProvider.tsx](../../shell/sync/AuthSyncProvider.tsx), [shell/sync/syncWrites.ts](../../shell/sync/syncWrites.ts), [shell/react/useAnnotationSession.ts](../../shell/react/useAnnotationSession.ts) |
-| Cloudflare server & Worker shells | Imperative Shell | Worker entry, `D1RemoteStorage` helpers, outbound fetch & size caps, `POST /api/sync`, `authorize.ts`, `/frame` & `/proxy` routes, Workbox + `attachSyncWorker` SW | [worker/index.ts](../../worker/index.ts), [shell/server/d1.ts](../../shell/server/d1.ts), [shell/server/outboundFetch.ts](../../shell/server/outboundFetch.ts), [authorize.ts](../../authorize.ts), [public/sw.js](../../public/sw.js) |
-| App shell & UI components | Imperative Shell | Layout, dashboard, annotator overlays, toolbars, resize handles, Paste HTML dialog, global sync recovery dialog | [app/layout.tsx](../../app/layout.tsx), [components/Dashboard.tsx](../../components/Dashboard.tsx), [components/Annotator.tsx](../../components/Annotator.tsx), [components/SyncRecoveryDialog.tsx](../../components/SyncRecoveryDialog.tsx) |
+| Domain records, library & migration | Pure Core (`src/core/`) | Record normalizers/builders, hex/URL validation, library composition/search, atomic delete plans, v2→v3 migration planner | [records.ts](../../src/core/domain/records.ts), [library.ts](../../src/core/domain/library.ts), [v2Migration.ts](../../src/core/domain/v2Migration.ts), [url.ts](../../src/core/utils/url.ts) |
+| Annotation anchoring & session state | Pure Core (`src/core/`) | `TextAnchor` matching, excerpt HTML sanitizer, title adoption, bounded retry/debounce state machine | [model/index.ts](../../src/core/annotation/model/index.ts), [sanitizeHtml.ts](../../src/core/annotation/dom/sanitizeHtml.ts), [title.ts](../../src/core/annotation/session/title.ts), [sessionState.ts](../../src/core/annotation/sessionState.ts) |
+| Frame correctness, routing & cache keys | Pure Core (`src/core/`) | Fetched/stored HTML transforms (with pluggable `htmlTransforms`), URL/CSS rewriting, source bases, R2 key normalization, middleware routing, frame cache key hashing, outbound URL policy | [transformHtml.ts](../../src/core/frame/transformHtml.ts), [rewriteHtml.ts](../../src/core/frame/rewriteHtml.ts), [proxyCss.ts](../../src/core/frame/proxyCss.ts), [routing.ts](../../src/core/frame/routing.ts), [cacheKey.ts](../../src/core/frame/cacheKey.ts), [outboundPolicy.ts](../../src/core/frame/outboundPolicy.ts) |
+| Sync identity, auth & error policy | Pure Core (`src/core/`) | Cookie/stream identity parsing, fail-closed sync authorization rules, local-vs-server error classification | [syncIdentity.ts](../../src/core/auth/syncIdentity.ts), [syncServerAuth.ts](../../src/core/auth/syncServerAuth.ts), [syncRecovery.ts](../../src/core/auth/syncRecovery.ts) |
+| Browser DOM, session & frame cache | Browser (`src/browser/`) | `TextIndex` DOM walk, pre-split atomic range wrapping, `applyAnnotationHighlights()`, core iframe boot, SW frame cache RPC, `useAnnotationSession` | [dom.ts](../../src/browser/dom.ts), [highlights.ts](../../src/browser/highlights.ts), [frameRuntime.ts](../../src/browser/frameRuntime.ts), [frameCacheClient.ts](../../src/browser/frameCacheClient.ts), [useAnnotationSession.ts](../../src/browser/useAnnotationSession.ts) |
+| Frame feature plugins | Plugins (`src/plugins/`) | `FramePluginProvider` host + composable dark mode, reading mode, external link interception, Paste HTML recovery UI, and cookie-banner cleanup | [FramePluginProvider.tsx](../../src/plugins/FramePluginProvider.tsx), [dark-mode](../../src/plugins/dark-mode/index.tsx), [reading-mode](../../src/plugins/reading-mode/index.tsx), [external-links](../../src/plugins/external-links/index.tsx), [paste-html](../../src/plugins/paste-html/index.tsx), [cookie-cleanup](../../src/plugins/cookie-cleanup/index.ts) |
+| Sync & auth client | Sync (`src/sync/`) | Shared `sync.config.ts`, generated `lib/sync.ts`, `AuthSyncProvider`, typed writes, palette seeding, verified IndexedDB reset | [sync.config.ts](../../sync.config.ts), [lib/sync.ts](../../lib/sync.ts), [AuthSyncProvider.tsx](../../src/sync/AuthSyncProvider.tsx), [syncWrites.ts](../../src/sync/syncWrites.ts), [resetSyncReplica.ts](../../src/sync/resetSyncReplica.ts) |
+| Cloudflare server & Worker | Server (`src/server/`) | Worker entry, `D1RemoteStorage` helpers, outbound fetch & size caps, `POST /api/sync`, `authorize.ts`, `/frame` & `/proxy` routes, Workbox + `attachSyncWorker` SW | [worker/index.ts](../../worker/index.ts), [d1.ts](../../src/server/d1.ts), [outboundFetch.ts](../../src/server/outboundFetch.ts), [authorize.ts](../../authorize.ts), [public/sw.js](../../public/sw.js) |
+| App shell & UI components | App (`app/`, `components/`) | Layout, dashboard, annotator overlays, toolbars, resize handles, Paste HTML dialog, global sync recovery dialog | [app/layout.tsx](../../app/layout.tsx), [components/Dashboard.tsx](../../components/Dashboard.tsx), [components/Annotator.tsx](../../components/Annotator.tsx), [components/SyncRecoveryDialog.tsx](../../components/SyncRecoveryDialog.tsx) |
 
 ## Cloudflare runtime and routes
 
-[worker/index.ts](../../worker/index.ts) stores bindings on `globalThis.__env` (read through `getEnv()` in [shell/server/env.ts](../../shell/server/env.ts)), handles `/_vinext/image` via `IMAGES`, and delegates routing to Vinext.
+[worker/index.ts](../../worker/index.ts) stores bindings on `globalThis.__env` (read through `getEnv()` in [src/server/env.ts](../../src/server/env.ts)), handles `/_vinext/image` via `IMAGES`, and delegates routing to Vinext.
 
 ### Cloudflare bindings ([wrangler.jsonc](../../wrangler.jsonc))
 
@@ -114,6 +117,5 @@ erDiagram
 | Store | Owner | Namespace / Key format | Lifecycle |
 | --- | --- | --- | --- |
 | Cloudflare R2 (`WEBPAGES_BUCKET`) | [core/frame/pastedHtml.ts](../../core/frame/pastedHtml.ts) | `users/{normalizedUserId}/webpages/{site}/{pagePath}/{querySegment}` (`__root__`, `query-none` or hash) | Shared across devices for the same user; independent of browser cache deletion and page-row deletion. |
-| Browser IndexedDB (`annotation-snapshots`) | [shell/dom/snapshotStore.ts](../../shell/dom/snapshotStore.ts) | Store `snapshots` keyed by `id` with `by_url` index | Local browser DOM snapshot store; preserved during local sync replica reset. |
 | Browser `localStorage` | [shell/sync/syncSessionCache.ts](../../shell/sync/syncSessionCache.ts) | `html-annotation:last-verified-session` | Offline recovery selector only (never a server credential); cleared on verified sign-out. |
 | Browser Cache Storage | [public/sw.js](../../public/sw.js), [core/frame/cacheKey.ts](../../core/frame/cacheKey.ts) | Workbox caches (`app-shell-v1`, `static-assets-v1`, images/logos) + per-frame `annotation-frame-v2-{stableFrameId}` | Browser-local; frame bundles delete individually via `deleteFrameBundle()` and are preserved across sync replica resets. |

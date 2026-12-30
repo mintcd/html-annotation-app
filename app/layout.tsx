@@ -2,7 +2,7 @@ import { ReactNode } from 'react';
 import '../components/design-system/styles/tokens.css';
 import '../components/styles/global.css';
 
-import { AuthSyncProvider } from '../shell/sync/AuthSyncProvider';
+import { AuthSyncProvider } from '../src/sync/AuthSyncProvider';
 import { Metadata } from 'next';
 import ServiceWorkerRegister from '../components/ServiceWorkerRegister';
 import OfflineBanner from '../components/OfflineBanner';

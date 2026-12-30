@@ -1,5 +1,5 @@
-import { syncSessionFromRequest } from "@/shell/server/auth";
-import { readConfirmedWebsites } from "@/shell/server/d1";
+import { syncSessionFromRequest } from "@/src/server/auth";
+import { readConfirmedWebsites } from "@/src/server/d1";
 
 export const runtime = "edge";
 

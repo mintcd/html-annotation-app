@@ -1,5 +1,5 @@
-import { useMobile } from "../../hooks";
-import { useElementWidth } from "../../hooks";
+import { useMobile } from "../../src/hooks";
+import { useElementWidth } from "../../src/hooks";
 
 function getViewport() {
   const visualViewport = typeof window !== 'undefined' ? window.visualViewport : null;

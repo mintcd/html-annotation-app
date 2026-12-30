@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   findTextAnchorMatch,
+  findTextAnchorRange,
   normalizeAnchorText,
-} from '../core/annotation/model/index.ts';
+  scoreBoundaryContext,
+} from '../src/core/annotation/model/index.ts';
 import {
   createTextIndex,
   getRange,
-} from '../shell/dom/index.ts';
+} from '../src/browser/index.ts';
 
 class FakeText {
   parentElement: FakeElement;
@@ -304,4 +306,72 @@ test('relocates a canonical MathJax text anchor after surrounding text changes',
   assert.equal(result.resolvedPosition?.start, 'Inserted context. '.length);
   assert.equal(result.range.startOffset, 0);
   assert.equal(result.range.endOffset, ' of sets over A.'.length);
+});
+
+test('hydrated anchor (transientOffsets) does not teleport to offset 0 or break context ties', () => {
+  const text = 'Complexity opens the chapter. Later on we study Complexity in full detail.';
+  const laterStart = text.lastIndexOf('Complexity');
+  const hydrated: TextAnchor = {
+    version: 1,
+    start: 0,
+    end: 'Complexity'.length,
+    exact: 'Complexity',
+    prefix: text.slice(Math.max(0, laterStart - 48), laterStart),
+    suffix: text.slice(laterStart + 'Complexity'.length, laterStart + 'Complexity'.length + 48),
+    transientOffsets: true,
+  };
+
+  assert.equal(findTextAnchorMatch(text, 'Complexity', hydrated), laterStart);
+
+  const tiedText = 'Alpha shared quote Beta; Gamma shared quote Delta; Alpha shared quote Beta';
+  const tiedHydrated: TextAnchor = {
+    version: 1,
+    start: 0,
+    end: 'shared quote'.length,
+    exact: 'shared quote',
+    prefix: 'Alpha ',
+    suffix: ' Beta',
+    transientOffsets: true,
+  };
+  assert.equal(findTextAnchorMatch(tiedText, 'shared quote', tiedHydrated), null);
+});
+
+test('boundary-aligned context scoring survives adjacent 1-char edits without matching noise', () => {
+  const expected = 'On the other hand, a non-deterministic ';
+  const edited = 'On the other hand, a non-deterministi; ';
+  const wrong = 'Recall that a deterministic ';
+  const unrelated = 'Completely different opening sentence ';
+
+  assert.ok(scoreBoundaryContext(edited, expected, true) >= expected.length - 3);
+  assert.ok(
+    scoreBoundaryContext(edited, expected, true) > scoreBoundaryContext(wrong, expected, true) + 15,
+  );
+  assert.ok(scoreBoundaryContext(unrelated, expected, true) <= 3);
+});
+
+test('bounded fuzzy fallback recovers minor inline edits in long quotes while rejecting short or unrelated text', () => {
+  const original = 'Lead context here. These observations provided the groundwork for has come to be known as the Cobham-Edmonds Thesis in complexity theory. Tail context here.';
+  const exact = 'These observations provided the groundwork for has come to be known as the Cobham-Edmonds Thesis in complexity theory.';
+  const start = original.indexOf(exact);
+  const anchor: TextAnchor = {
+    ...anchorFor(original, exact, start),
+    start: 0,
+    end: exact.length,
+    transientOffsets: true,
+  };
+
+  const edited = original.replace('groundwork for has come', 'groundwork for what has come');
+  const recovered = findTextAnchorRange(edited, exact, anchor);
+  assert.ok(recovered);
+  assert.equal(recovered.matchType, 'fuzzy');
+  assert.equal(
+    edited.slice(recovered.start, recovered.end),
+    'These observations provided the groundwork for what has come to be known as the Cobham-Edmonds Thesis in complexity theory.',
+  );
+
+  assert.equal(findTextAnchorRange('We study NP-hard problems', 'NP-harder'), null);
+  assert.equal(
+    findTextAnchorRange('A totally unrelated article about medieval horticulture and pottery.', exact, anchor),
+    null,
+  );
 });

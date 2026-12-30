@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { resolveExternalLinkHref } from '../core/frame/externalLinks.ts';
-import { toAnnotatorPath } from '../core/utils/url.ts';
+import { resolveExternalLinkHref } from '../src/plugins/external-links/resolve.ts';
+import { toAnnotatorPath } from '../src/core/utils/url.ts';
 
 const appOrigin = 'https://annotation.mintcd.dev';
 const sourcePageUrl = 'https://example.com/articles/current';

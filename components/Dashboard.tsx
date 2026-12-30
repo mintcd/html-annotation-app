@@ -10,7 +10,7 @@ import {
 } from "react-icons/fi";
 import ActionDialog from "./ActionDialog";
 import { dashboardCss } from "./styles/Dashboard.styles";
-import { normalizeUrl, toAnnotatorPath } from "../core/utils/url";
+import { normalizeUrl, toAnnotatorPath } from "../src/core/utils/url";
 import PageDetail from "./dashboard/PageDetail";
 import PageLibrary from "./dashboard/PageLibrary";
 import type { AnnotationPage, EditingCommentState } from "./dashboard/types";
@@ -24,7 +24,7 @@ import {
   pageNoteFromRow,
   selectLatestPageNote,
   websiteFromRow,
-} from "../core/domain/records";
+} from "../src/core/domain/records";
 import {
   buildPageDeletePlan,
   composeLibraryPages,
@@ -32,9 +32,9 @@ import {
   indexPagesByNormalizedUrl,
   type LibraryPageSummary,
   type SiteMetadataEntry,
-} from "../core/domain/library";
-import { useAuthSession } from "../shell/sync/AuthSyncProvider";
-import { useHighlightColors } from "../shell/sync/useHighlightColors";
+} from "../src/core/domain/library";
+import { useAuthSession } from "../src/sync/AuthSyncProvider";
+import { useHighlightColors } from "../src/sync/useHighlightColors";
 import {
   deleteAnnotation as deleteAnnotationRecord,
   deleteHighlightColor as deleteHighlightColorRecord,
@@ -51,9 +51,9 @@ import {
   upsertHighlightColor,
   upsertPageNote,
   type AppDatabase,
-} from "../shell/sync/syncWrites";
-import { deleteFrameBundle, ensureFrameCacheReady } from "../shell/dom/frameCacheClient";
-import { withFrameCacheScope } from "../core/frame/cacheScope";
+} from "../src/sync/syncWrites";
+import { deleteFrameBundle, ensureFrameCacheReady } from "../src/browser/frameCacheClient";
+import { withFrameCacheScope } from "../src/core/frame/cacheScope";
 
 type WebsiteMetadataResponse = {
   title?: unknown;

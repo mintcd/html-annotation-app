@@ -1,7 +1,7 @@
-import { scopedWebpageStorageKey, WebpageStorageKeyError } from "@/core/frame/pastedHtml";
-import { syncSessionFromRequest } from "@/shell/server/auth";
-import { findConfirmedWebsite } from "@/shell/server/d1";
-import { getEnv } from "@/shell/server/env";
+import { scopedWebpageStorageKey, WebpageStorageKeyError } from "@/src/core/frame/pastedHtml";
+import { syncSessionFromRequest } from "@/src/server/auth";
+import { findConfirmedWebsite } from "@/src/server/d1";
+import { getEnv } from "@/src/server/env";
 
 export const runtime = "edge";
 

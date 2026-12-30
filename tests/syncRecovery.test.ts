@@ -4,7 +4,7 @@ import { SyncHttpError } from "@mintcd/sync-engine/client";
 import {
   formatSyncError,
   isLocalSyncStorageError,
-} from "../core/auth/syncRecovery.ts";
+} from "../src/core/auth/syncRecovery.ts";
 
 test("classifies IndexedDB DOMExceptions as local sync storage errors", () => {
   for (const name of ["VersionError", "NotFoundError", "InvalidStateError", "UnknownError", "DataError"]) {

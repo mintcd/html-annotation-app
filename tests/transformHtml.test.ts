@@ -7,7 +7,7 @@ import {
   isJsonOnly,
   transformFetchedFrameHtml,
   transformStoredFrameHtml,
-} from "../core/frame/transformHtml.ts";
+} from "../src/core/frame/transformHtml.ts";
 
 test("transformStoredFrameHtml disables executable scripts, inline handlers, refresh meta, and nested srcdoc", () => {
   const output = transformStoredFrameHtml({
@@ -61,4 +61,25 @@ test("identifies blocked script hosts, JSON-only payloads, and frame-error docum
   assert.equal(isJsonOnly('{"a": 1}'), true);
   assert.equal(isJsonOnly("const x = 1;"), false);
   assert.match(buildFrameErrorHtml("Blocked"), /meta name="frame-error" content="Blocked"/);
+});
+
+test("keeps core HTML transforms plugin-free by default and applies explicit htmlTransforms hooks", () => {
+  const baseHtml = "<!doctype html><html><head></head><body><p>Hello</p></body></html>";
+
+  const withoutPlugins = transformStoredFrameHtml({
+    targetUrl: "https://example.com/posts/demo",
+    html: baseHtml,
+  });
+  assert.equal(cheerio.load(withoutPlugins)("style#annotation-dark-mode-styles").length, 0);
+
+  const withPlugin = transformStoredFrameHtml({
+    targetUrl: "https://example.com/posts/demo",
+    html: baseHtml,
+    htmlTransforms: [
+      ($) => {
+        $('<style id="custom-plugin-style">body{}</style>').appendTo("head");
+      },
+    ],
+  });
+  assert.equal(cheerio.load(withPlugin)("style#custom-plugin-style").length, 1);
 });

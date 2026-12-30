@@ -3,11 +3,11 @@ import test from 'node:test';
 
 import * as cheerio from 'cheerio';
 
-import { injectFrameDarkModeStyles } from '../core/frame/darkModeProxy.ts';
+import { injectFrameDarkModeStyles } from '../src/plugins/dark-mode/proxy.ts';
 import {
   DARK_MODE_STYLE_ID,
   FRAME_DARK_MODE_CSS,
-} from '../core/frame/darkModeStyles.ts';
+} from '../src/plugins/dark-mode/styles.ts';
 
 test('injects dark-mode styles after the source page styles', () => {
   const $ = cheerio.load('<html><head><style id="source">body { color: red; }</style></head><body></body></html>');

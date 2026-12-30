@@ -1,21 +1,22 @@
 // Framed Page Proxy — thin imperative shell over pure core/frame/transformHtml.ts.
 
-import { stripFrameCacheScopeFromSearch } from "@/core/frame/cacheScope";
-import { scopedWebpageStorageKey } from "@/core/frame/pastedHtml";
+import { stripFrameCacheScopeFromSearch } from "@/src/core/frame/cacheScope";
+import { scopedWebpageStorageKey } from "@/src/core/frame/pastedHtml";
 import {
   buildFrameErrorHtml,
   transformFetchedFrameHtml,
   transformStoredFrameHtml,
-} from "@/core/frame/transformHtml";
-import { sourcePathnameFromRoute } from "@/core/frame/urlRewrite";
-import { syncSessionFromRequest } from "@/shell/server/auth";
-import { findConfirmedSiteCookie, findConfirmedWebsite } from "@/shell/server/d1";
-import { getEnv } from "@/shell/server/env";
+} from "@/src/core/frame/transformHtml";
+import { sourcePathnameFromRoute } from "@/src/core/frame/urlRewrite";
+import { injectFrameDarkModeStyles } from "@/src/plugins/dark-mode/proxy";
+import { syncSessionFromRequest } from "@/src/server/auth";
+import { findConfirmedSiteCookie, findConfirmedWebsite } from "@/src/server/d1";
+import { getEnv } from "@/src/server/env";
 import {
   OutboundFetchError,
   fetchOutboundUrl,
   readResponseText,
-} from "@/shell/server/outboundFetch";
+} from "@/src/server/outboundFetch";
 
 const FRAME_MAX_HTML_BYTES = 5 * 1024 * 1024;
 const FORWARD_HEADERS = [
@@ -82,7 +83,11 @@ export async function GET(
     const storedHtml = await stored.text();
     if (storedHtml) {
       return frameHtmlResponse(
-        transformStoredFrameHtml({ html: storedHtml, targetUrl }),
+        transformStoredFrameHtml({
+          html: storedHtml,
+          targetUrl,
+          htmlTransforms: [injectFrameDarkModeStyles],
+        }),
       );
     }
   }
@@ -127,6 +132,7 @@ export async function GET(
       siteOrigin,
       finalUrl,
       appOrigin: reqUrl.origin,
+      htmlTransforms: [injectFrameDarkModeStyles],
     }),
   );
 }

@@ -10,15 +10,15 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { AnnotationSession } from "../shell/react/useAnnotationSession";
+import type { AnnotationSession } from "../src/browser/useAnnotationSession";
 import { useDatabase, useLiveQuery, useSyncStatus } from "../lib/sync";
 import {
   FALLBACK_HIGHLIGHT_COLOR,
   annotationFromRow,
   pageNoteFromRow,
   selectLatestPageNote,
-} from "../core/domain/records";
-import { useHighlightColors } from "../shell/sync/useHighlightColors";
+} from "../src/core/domain/records";
+import { useHighlightColors } from "../src/sync/useHighlightColors";
 import {
   createAnnotation,
   deleteAnnotation as deleteAnnotationRecord,
@@ -26,7 +26,7 @@ import {
   syncTimestamp,
   updateAnnotation as updateAnnotationRecord,
   upsertPageNote,
-} from "../shell/sync/syncWrites";
+} from "../src/sync/syncWrites";
 
 type AnnotationUpdate = {
   id: string;

@@ -3,10 +3,16 @@
 import React, { useMemo, useRef, useState, useCallback, useEffect, RefObject, PointerEvent as ReactPointerEvent } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useAnnotationContext } from "./Annotator.context";
-import { useMobile, useHotkey, useClickOutside } from "../hooks";
+import { useMobile, useHotkey, useClickOutside } from "../src/hooks";
 import AnnotationList from "./AnnotationList";
 import PageNoteEditor from "./PageNoteEditor";
-import { BoxList, DarkMode, LightMode, Sort, PasteHtml, ReadingMode, Refresh, Times } from "./icons";
+import { BoxList, Sort, Refresh, Times } from "./icons";
+import {
+  DarkModeToggle,
+  PasteHtmlButton,
+  ReadingModeToggle,
+  useDarkMode,
+} from "../src/plugins";
 import { Badge } from "./design-system/badge";
 import { IconButton } from "./design-system/icon-button";
 import Dropdown from "./Dropdown";
@@ -23,17 +29,16 @@ const sortOptions = [
 ];
 
 type SidebarProps = {
-  onPasteHtml?: () => void;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 };
 
 export default function AnnotationsPanel({
-  onPasteHtml,
   open: controlledOpen,
   onOpenChange,
 }: SidebarProps) {
   const { annotations, pageNote, updatePageNote, syncStatus, session, pageUrl, title } = useAnnotationContext();
+  const { enabled: darkMode } = useDarkMode();
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [sortOption, setSortOption] = useState<SortOption>('dom-order');
   const items = useMemo(() => {
@@ -177,7 +182,7 @@ export default function AnnotationsPanel({
             transition={{ type: 'spring', stiffness: 420, damping: 30 }}
             aria-label={`Open annotations panel. ${annotations.length} annotations.`}
             title="Annotations (Alt/⌘ + S)"
-            data-theme={session.darkMode ? 'dark' : undefined}
+            data-theme={darkMode ? 'dark' : undefined}
           >
             <BoxList size={22} />
             {annotations.length > 0 && (
@@ -206,7 +211,7 @@ export default function AnnotationsPanel({
             role={isMobile ? "dialog" : "complementary"}
             aria-modal={isMobile || undefined}
             aria-label="Annotations panel"
-            data-theme={session.darkMode ? 'dark' : undefined}
+            data-theme={darkMode ? 'dark' : undefined}
             style={{
               ...styles.sidebarContainer(isMobile, viewportInfo, width),
               ...(isMobile ? sidebarMobileStyle : {}),
@@ -253,38 +258,9 @@ export default function AnnotationsPanel({
 
               <div style={styles.toolbarActions}>
                 <Badge tone={syncTone} size="small" dot>{syncLabel}</Badge>
-                <IconButton
-                  label={session.darkMode ? 'Turn off dark mode' : 'Turn on dark mode'}
-                  title={session.darkMode ? 'Turn off dark mode' : 'Turn on dark mode'}
-                  size="small"
-                  tone={session.darkMode ? 'primary' : 'neutral'}
-                  aria-pressed={session.darkMode}
-                  disabled={!session.document || !session.root}
-                  onClick={() => session.setDarkMode(!session.darkMode)}
-                >
-                  {session.darkMode ? <LightMode size={13} /> : <DarkMode size={13} />}
-                </IconButton>
-                <IconButton
-                  label={session.readingMode ? 'Turn off reading mode' : 'Turn on reading mode'}
-                  title={session.readingMode ? 'Turn off reading mode' : 'Turn on reading mode'}
-                  size="small"
-                  tone={session.readingMode ? 'primary' : 'neutral'}
-                  aria-pressed={session.readingMode}
-                  disabled={!session.document || !session.root}
-                  onClick={() => session.setReadingMode(!session.readingMode)}
-                >
-                  <ReadingMode size={13} />
-                </IconButton>
-                {onPasteHtml && (
-                  <IconButton
-                    label="Paste page HTML"
-                    title="Paste HTML when page content is blocked"
-                    size="small"
-                    onClick={onPasteHtml}
-                  >
-                    <PasteHtml size={13} />
-                  </IconButton>
-                )}
+                <DarkModeToggle />
+                <ReadingModeToggle />
+                <PasteHtmlButton />
                 <IconButton
                   label={isRefreshing ? 'Refreshing saved page' : 'Refresh saved page'}
                   title="Fetch and save the latest page"

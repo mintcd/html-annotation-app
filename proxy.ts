@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
-import { frameRequestRewrite } from './core/frame/routing';
+import { frameRequestRewrite } from './src/core/frame/routing';
 
 export function proxy(request: NextRequest) {
   const destination = frameRequestRewrite(request);

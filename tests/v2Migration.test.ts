@@ -5,7 +5,7 @@ import test from "node:test";
 import { Miniflare } from "miniflare";
 import { D1RemoteStorage, type D1DatabaseLike } from "@mintcd/sync-engine/storage";
 import { schema } from "../sync.config.ts";
-import { planV2ToV3Migration } from "../core/domain/v2Migration.ts";
+import { planV2ToV3Migration } from "../src/core/domain/v2Migration.ts";
 import { renderV3SeedSql } from "../scripts/migrate-v2-to-v3.mjs";
 
 test("plans v2->v3 migration resolving URL-keyed annotations/notes, missing websites, and orphans", () => {

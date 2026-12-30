@@ -1,12 +1,12 @@
 import SitePageClient from "@/components/SitePageClient";
 import { headers } from "next/headers";
-import { syncSessionFromHeaderValues } from "@/core/auth/syncIdentity";
+import { syncSessionFromHeaderValues } from "@/src/core/auth/syncIdentity";
 import {
   stripFrameCacheScopeFromSearch,
   withFrameCacheScope,
-} from "@/core/frame/cacheScope";
-import { normalizeUrl } from "@/core/utils/url";
-import { findConfirmedWebsite } from "@/shell/server/d1";
+} from "@/src/core/frame/cacheScope";
+import { normalizeUrl } from "@/src/core/utils/url";
+import { findConfirmedWebsite } from "@/src/server/d1";
 
 type Params = { site: string; path?: string[] };
 type SearchParams = Record<string, string | string[] | undefined>;
@@ -79,13 +79,13 @@ async function resolveAnnotatorRoute({
   search: string;
 }): Promise<
   | {
-      ok: true;
-      pageUrl: string;
-      proxiedUrl: string;
-      frameSiteId: string;
-      frameStoragePath: string;
-      frameStorageSearch: string;
-    }
+    ok: true;
+    pageUrl: string;
+    proxiedUrl: string;
+    frameSiteId: string;
+    frameStoragePath: string;
+    frameStorageSearch: string;
+  }
   | { ok: false; message: string }
 > {
   const requestHeaders = await headers();

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { syncSessionForUserId } from '../core/auth/syncIdentity.ts';
+import { syncSessionForUserId } from '../src/core/auth/syncIdentity.ts';
 import {
   cacheVerifiedSyncSession, readCachedSyncSession, SYNC_SESSION_CACHE_KEY,
-} from '../shell/sync/syncSessionCache.ts';
+} from '../src/sync/syncSessionCache.ts';
 
 function storage() {
   const values = new Map<string, string>();

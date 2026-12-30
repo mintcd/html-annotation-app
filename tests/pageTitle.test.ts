@@ -4,7 +4,7 @@ import test from 'node:test';
 import {
   shouldAdoptPreparedPageTitle,
   storedPageTitle,
-} from '../core/annotation/session/title.ts';
+} from '../src/core/annotation/session/title.ts';
 
 test('normalizes stored page titles before comparison', () => {
   assert.equal(storedPageTitle('  Custom title  '), 'Custom title');

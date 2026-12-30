@@ -3,10 +3,11 @@ import test from 'node:test';
 
 import * as cheerio from 'cheerio';
 
-import { FRAME_SOURCE_BASE_META_NAME, resolveExternalLinkHref } from '../core/frame/externalLinks.ts';
-import { sameDocumentFragment } from '../core/frame/fragments.ts';
-import { rewriteFrameUrls } from '../core/frame/rewriteHtml.ts';
-import { toAnnotatorPath } from '../core/utils/url.ts';
+import { FRAME_SOURCE_BASE_META_NAME } from '../src/core/frame/sourceBase.ts';
+import { resolveExternalLinkHref } from '../src/plugins/external-links/resolve.ts';
+import { sameDocumentFragment } from '../src/core/frame/fragments.ts';
+import { rewriteFrameUrls } from '../src/core/frame/rewriteHtml.ts';
+import { toAnnotatorPath } from '../src/core/utils/url.ts';
 
 const appOrigin = 'https://annotation.mintcd.dev';
 const siteOrigin = 'https://plato.stanford.edu';

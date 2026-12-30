@@ -3,12 +3,12 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import ColorPicker from "./ColorPicker";
 import { useAnnotationContext } from "./Annotator.context";
 import { useAnnotatorOverlayOptional } from "./AnnotatorOverlay.context";
-import { useCoarsePointer } from "../hooks";
+import { useCoarsePointer } from "../src/hooks";
 import { Delete, Highlighter, Comment, Resize, Send } from "./icons";
 import { IconButton } from "./design-system/icon-button";
 import useMenuOnFocusStyles from "./styles/MenuOnFocus.styles";
 import AnnotationResizeHandles from "./AnnotationResizeHandles";
-import { FALLBACK_HIGHLIGHT_COLOR } from "@/core/domain/records";
+import { FALLBACK_HIGHLIGHT_COLOR } from "@/src/core/domain/records";
 
 export default function FocusedAnnotationToolbar() {
   const { activeAnnotationId, setFocusedId } = useActiveAnnotationId();

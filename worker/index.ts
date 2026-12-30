@@ -7,7 +7,7 @@
  */
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
-import type { Env } from "../shell/server/env";
+import type { Env } from "../src/server/env";
 
 const worker = {
   async fetch(request: Request, env: Env): Promise<Response> {

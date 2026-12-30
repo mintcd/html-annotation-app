@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState } from "react";
-import { useMobile, useElementWidth } from "../../hooks";
+import { useMobile, useElementWidth } from "../../src/hooks";
 import { useAnnotationContext } from "../Annotator.context";
 
 export default function useMenuOnRangeStyles(ref: React.RefObject<HTMLElement | null>, range: Range | null) {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resetLocalSyncStorage } from "../shell/sync/resetSyncReplica.ts";
+import { resetLocalSyncStorage } from "../src/sync/resetSyncReplica.ts";
 
 test("resetLocalSyncStorage acquires per-scope Web Lock, clears registry, and deletes only sync dbName", async () => {
   const events: string[] = [];
@@ -35,7 +35,7 @@ test("resetLocalSyncStorage propagates deletion errors cleanly", async () => {
       resetLocalSyncStorage({
         scope: "user:alice",
         dbName: "html-annotation",
-        clearRegistry() {},
+        clearRegistry() { },
         async deleteDatabase() {
           throw new Error("Close other tabs using this app, then retry the reset.");
         },

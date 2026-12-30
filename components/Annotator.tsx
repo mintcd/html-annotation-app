@@ -1,28 +1,31 @@
 "use client";
 
-import { useCallback } from 'react';
-import { useAnnotationSession } from '../shell/react/useAnnotationSession';
-import { AnnotationContext } from './Annotator.context';
+import { useMemo } from "react";
+import { useAnnotationSession } from "../src/browser/useAnnotationSession";
+import {
+  DEFAULT_FRAME_PLUGINS,
+  FramePluginDialogs,
+  FramePluginFeedback,
+  FramePluginProvider,
+  type FrameHostContext,
+  type FramePlugin,
+} from "../src/plugins";
+import { AnnotationContext } from "./Annotator.context";
 import {
   AnnotatorOverlayProvider,
   useAnnotatorOverlay,
-} from './AnnotatorOverlay.context';
+} from "./AnnotatorOverlay.context";
 import {
   ContextualLayer,
   DialogLayer,
   FeedbackLayer,
-  OverlayFocusScope,
   OverlayRoot,
   WorkspaceLayer,
-} from './overlay';
-import { Button } from './design-system/button';
-import AnnotationsPanel from './AnnotationsPanel';
-import SelectionToolbar from './SelectionToolbar';
-import FocusedAnnotationToolbar from './FocusedAnnotationToolbar';
-import ActionDialog from './ActionDialog';
-import PasteHtmlDialog from './PasteHtmlDialog';
-import Loader from './Loader';
-import annotationStyles from './styles/Annotator.styles';
+} from "./overlay";
+import AnnotationsPanel from "./AnnotationsPanel";
+import SelectionToolbar from "./SelectionToolbar";
+import FocusedAnnotationToolbar from "./FocusedAnnotationToolbar";
+import Loader from "./Loader";
 
 export type AnnotatorProps = {
   pageId: string;
@@ -33,6 +36,7 @@ export type AnnotatorProps = {
   frameStorageSearch: string;
   initialAnnotations?: Annotation[];
   initialTitle?: string;
+  plugins?: readonly FramePlugin<unknown>[];
 };
 
 export default function Annotator(props: AnnotatorProps) {
@@ -53,6 +57,7 @@ function AnnotatorWorkspace(props: AnnotatorProps) {
     frameStorageSearch,
     initialAnnotations,
     initialTitle,
+    plugins = DEFAULT_FRAME_PLUGINS,
   } = props;
   const overlay = useAnnotatorOverlay();
   const session = useAnnotationSession({
@@ -60,130 +65,106 @@ function AnnotatorWorkspace(props: AnnotatorProps) {
     pageUrl,
     iframeUrl,
     initialTitle,
-    onExternalHref: overlay.showExternalLink,
   });
   const {
+    frame,
+    document: frameDocument,
+    root,
     attachFrame,
     ready,
     error,
+    errorKind,
     title,
     frameSourceUrl,
     reportFrameError,
     reloadFrame,
-    openInAnnotator: openHrefInAnnotator,
-    openOriginal: openHrefOriginal,
+    openInAnnotator,
+    openOriginal,
   } = session;
-  const pendingHref = overlay.dialog.type === 'externalLink' ? overlay.dialog.href : null;
-  const showPasteHtml = overlay.dialog.type === 'pasteHtml';
 
-  const openInAnnotator = useCallback(async (href: string) => {
-    await openHrefInAnnotator(href);
-    overlay.closeDialog();
-  }, [openHrefInAnnotator, overlay]);
-
-  const openOriginal = useCallback((href: string) => {
-    openHrefOriginal(href);
-    overlay.closeDialog();
-  }, [openHrefOriginal, overlay]);
-
-  const openPasteHtml = useCallback(() => {
-    overlay.showPasteHtml(error || undefined);
-  }, [error, overlay]);
+  const frameHost = useMemo<FrameHostContext>(
+    () => ({
+      frame,
+      document: frameDocument,
+      root,
+      ready,
+      error,
+      errorKind,
+      pageUrl,
+      frameStorage: {
+        siteId: frameSiteId,
+        path: frameStoragePath,
+        search: frameStorageSearch,
+      },
+      reloadFrame,
+      openInAnnotator,
+      openOriginal,
+    }),
+    [
+      frame,
+      frameDocument,
+      root,
+      ready,
+      error,
+      errorKind,
+      pageUrl,
+      frameSiteId,
+      frameStoragePath,
+      frameStorageSearch,
+      reloadFrame,
+      openInAnnotator,
+      openOriginal,
+    ],
+  );
 
   return (
     <>
       <iframe
         ref={attachFrame}
         id="annotated-frame"
-        title={title || 'Page being annotated'}
+        title={title || "Page being annotated"}
         src={frameSourceUrl}
         sandbox="allow-scripts allow-same-origin allow-forms"
         onError={() => {
-          const message = 'The proxied page could not be loaded.';
-          reportFrameError(message);
-          overlay.showPasteHtml(message);
+          reportFrameError("The proxied page could not be loaded.", "frameLoad");
         }}
-        style={{ width: '100%', height: '100dvh', border: 'none', display: 'block' }}
+        style={{ width: "100%", height: "100dvh", border: "none", display: "block" }}
       />
 
-      <AnnotationContext
-        initialAnnotations={initialAnnotations}
-        pageId={pageId}
-        pageUrl={pageUrl}
-        session={session}
-      >
-        <OverlayRoot>
-          <WorkspaceLayer>
-            <AnnotationsPanel
-              open={overlay.panel.type === 'annotations'}
-              onOpenChange={(open) => {
-                if (open) overlay.openAnnotations();
-                else overlay.closePanel();
-              }}
-              onPasteHtml={openPasteHtml}
-            />
-          </WorkspaceLayer>
+      <FramePluginProvider host={frameHost} plugins={plugins}>
+        <AnnotationContext
+          initialAnnotations={initialAnnotations}
+          pageId={pageId}
+          pageUrl={pageUrl}
+          session={session}
+        >
+          <OverlayRoot>
+            <WorkspaceLayer>
+              <AnnotationsPanel
+                open={overlay.panel.type === "annotations"}
+                onOpenChange={(open) => {
+                  if (open) overlay.openAnnotations();
+                  else overlay.closePanel();
+                }}
+              />
+            </WorkspaceLayer>
 
-          <ContextualLayer>
-            <SelectionToolbar />
-            <FocusedAnnotationToolbar />
-          </ContextualLayer>
+            <ContextualLayer>
+              <SelectionToolbar />
+              <FocusedAnnotationToolbar />
+            </ContextualLayer>
 
-          <FeedbackLayer>
-            {!ready && <Loader />}
-            {error && !showPasteHtml && (
-              <div role="alert" style={annotationStyles.errorToast}>
-                <span style={annotationStyles.errorCopy}>
-                  <strong style={annotationStyles.errorTitle}>Page unavailable</strong>
-                  <span style={annotationStyles.errorDescription}>Load a saved copy of the page source to continue.</span>
-                </span>
-                <Button variant="secondary" size="small" onClick={openPasteHtml}>Paste HTML</Button>
-              </div>
-            )}
-          </FeedbackLayer>
+            <FeedbackLayer>
+              {!ready && <Loader />}
+              <FramePluginFeedback />
+            </FeedbackLayer>
 
-          <DialogLayer>
-            {pendingHref && (
-              <OverlayFocusScope>
-                <ActionDialog
-                  message={(
-                    <>
-                      <div style={annotationStyles.promptTitle}>Where should this link open?</div>
-                      <div style={annotationStyles.promptDescription}>
-                        Keep working inside the annotation workspace, or open the original page in a new tab.
-                      </div>
-                      <em style={annotationStyles.externalUrl}>{pendingHref}</em>
-                    </>
-                  )}
-                  actions={[
-                    { label: 'Open in Annotator', action: () => void openInAnnotator(pendingHref), variant: 'primary' },
-                    { label: 'Open original', action: () => openOriginal(pendingHref), variant: 'secondary' },
-                    { label: 'Cancel', action: overlay.closeDialog, variant: 'neutral' },
-                  ]}
-                  onClose={overlay.closeDialog}
-                />
-              </OverlayFocusScope>
-            )}
-
-            {showPasteHtml && (
-              <OverlayFocusScope>
-                <PasteHtmlDialog
-                  error={overlay.dialog.type === 'pasteHtml' ? overlay.dialog.error : error}
-                  siteId={frameSiteId}
-                  path={frameStoragePath}
-                  search={frameStorageSearch}
-                  onSuccess={() => {
-                    overlay.closeDialog();
-                    void reloadFrame();
-                  }}
-                  onClose={overlay.closeDialog}
-                />
-              </OverlayFocusScope>
-            )}
-          </DialogLayer>
-        </OverlayRoot>
-      </AnnotationContext>
+            <DialogLayer>
+              <FramePluginDialogs />
+            </DialogLayer>
+          </OverlayRoot>
+        </AnnotationContext>
+      </FramePluginProvider>
     </>
   );
 }
-

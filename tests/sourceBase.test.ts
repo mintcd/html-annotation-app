@@ -3,9 +3,9 @@ import test from 'node:test';
 
 import * as cheerio from 'cheerio';
 
-import { FRAME_SOURCE_BASE_META_NAME, resolveExternalLinkHref } from '../core/frame/externalLinks.ts';
-import { htmlSourceBase, installFrameSourceBase, storedHtmlSourceBase } from '../core/frame/sourceBase.ts';
-import { toProxyAssetUrl } from '../core/frame/urlRewrite.ts';
+import { FRAME_SOURCE_BASE_META_NAME, htmlSourceBase, installFrameSourceBase, storedHtmlSourceBase } from '../src/core/frame/sourceBase.ts';
+import { resolveExternalLinkHref } from '../src/plugins/external-links/resolve.ts';
+import { toProxyAssetUrl } from '../src/core/frame/urlRewrite.ts';
 
 const sourcePage = 'https://plato.stanford.edu/entries/time';
 const sourceDirectory = `${sourcePage}/`;

@@ -1,5 +1,5 @@
 import type { AuthorizeFn } from "@mintcd/sync-engine/server";
-import { evaluateSyncAuthorization } from "./core/auth/syncServerAuth.ts";
+import { evaluateSyncAuthorization } from "./src/core/auth/syncServerAuth.ts";
 
 /**
  * Fail-closed authorization hook for `POST /api/sync`.

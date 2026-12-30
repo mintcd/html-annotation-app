@@ -3,8 +3,8 @@ import {
   fetchOutboundUrl,
   readResponseArrayBuffer,
   validateOutboundUrl,
-} from "@/shell/server/outboundFetch";
-import { syncSessionFromRequest } from "@/shell/server/auth";
+} from "@/src/server/outboundFetch";
+import { syncSessionFromRequest } from "@/src/server/auth";
 
 export const runtime = "edge";
 

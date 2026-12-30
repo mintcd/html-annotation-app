@@ -56,7 +56,7 @@ sequenceDiagram
 
 ## UC003 — Create, recover, and resize an annotation
 
-Inside the prepared iframe, `SelectionToolbar` builds a `TextIndex`, captures a `TextAnchor` (`exact`, `prefix`, `suffix`) and sanitized HTML excerpt **before** mutating the DOM, persists the `Annotation` via `useDatabase()`, and wraps the range in highlight spans. On subsequent loads, `applyAnnotationHighlights()` resolves all saved anchors against one fresh index, wraps in reverse document order, and returns `{ matched, failed, anchorRepairs }` while `core/annotation/sessionState.ts` drives bounded retries.
+Inside the prepared iframe, `SelectionToolbar` builds a `TextIndex`, captures a trimmed `TextAnchor` (`exact`, `prefix`, `suffix`) and sanitized HTML excerpt **before** mutating the DOM, persists the `Annotation` via `useDatabase()`, and wraps leaf text nodes and atomic math containers in highlight spans. On subsequent loads, `applyAnnotationHighlights()` resolves all saved anchors against one fresh index, pre-splits affected text nodes once across the batch, wraps atomic pieces cleanly, and returns `{ matched, failed, anchorRepairs }` while `core/annotation/sessionState.ts` drives bounded retries.
 
 ```mermaid
 sequenceDiagram

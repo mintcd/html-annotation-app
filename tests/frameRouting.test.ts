@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { frameRequestRewrite } from '../core/frame/routing.ts';
+import { frameRequestRewrite } from '../src/core/frame/routing.ts';
 
 const appOrigin = 'https://annotation.mintcd.dev';
 const site = 'plato-stanford-edu';

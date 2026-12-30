@@ -24,8 +24,7 @@ export type AnnotatorContextualOverlay =
 
 export type AnnotatorDialog =
   | { type: "none" }
-  | { type: "externalLink"; href: string }
-  | { type: "pasteHtml"; error?: string };
+  | { type: "plugin"; pluginId: string; payload?: unknown };
 
 export type AnnotatorOverlayState = {
   panel: AnnotatorPanel;
@@ -96,8 +95,7 @@ export type AnnotatorOverlayContextValue = {
   openColorPicker: (annotationId: string) => void;
   clearContextual: () => void;
   setDialog: (dialog: AnnotatorDialog) => void;
-  showExternalLink: (href: string) => void;
-  showPasteHtml: (error?: string) => void;
+  openPluginDialog: (pluginId: string, payload?: unknown) => void;
   closeDialog: () => void;
   closeTopmost: () => void;
   resetOverlays: () => void;
@@ -168,12 +166,13 @@ export function AnnotatorOverlayProvider({
   const setDialog = useCallback((dialog: AnnotatorDialog) => {
     dispatch({ type: "setDialog", dialog });
   }, []);
-  const showExternalLink = useCallback(
-    (href: string) => setDialog({ type: "externalLink", href }),
-    [setDialog],
-  );
-  const showPasteHtml = useCallback(
-    (error?: string) => setDialog(error === undefined ? { type: "pasteHtml" } : { type: "pasteHtml", error }),
+  const openPluginDialog = useCallback(
+    (pluginId: string, payload?: unknown) =>
+      setDialog(
+        payload === undefined
+          ? { type: "plugin", pluginId }
+          : { type: "plugin", pluginId, payload },
+      ),
     [setDialog],
   );
   const closeDialog = useCallback(() => setDialog({ type: "none" }), [setDialog]);
@@ -218,8 +217,7 @@ export function AnnotatorOverlayProvider({
     openColorPicker,
     clearContextual,
     setDialog,
-    showExternalLink,
-    showPasteHtml,
+    openPluginDialog,
     closeDialog,
     closeTopmost,
     resetOverlays,
@@ -229,16 +227,15 @@ export function AnnotatorOverlayProvider({
     closePanel,
     closeTopmost,
     openAnnotations,
+    openPluginDialog,
     resetOverlays,
     setContextual,
     setDialog,
     setPanel,
     openColorPicker,
     openCommentEditor,
-    showExternalLink,
     showHighlight,
     enterResizeMode,
-    showPasteHtml,
     showSelection,
     state,
     toggleAnnotations,

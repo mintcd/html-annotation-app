@@ -1,4 +1,4 @@
-import { getEnv } from "@/shell/server/env";
+import { getEnv } from "@/src/server/env";
 import {
   AuthRequestError,
   errorResponse,

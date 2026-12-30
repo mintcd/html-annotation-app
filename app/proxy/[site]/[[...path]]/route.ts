@@ -1,15 +1,15 @@
 // Asset Proxy — thin imperative shell over core/frame/proxyCss.ts & shell/server/outboundFetch.ts.
 
-import { rewriteProxyCss } from "@/core/frame/proxyCss";
-import { sourcePathnameFromRoute } from "@/core/frame/urlRewrite";
-import { syncSessionFromRequest } from "@/shell/server/auth";
-import { findConfirmedWebsite } from "@/shell/server/d1";
+import { rewriteProxyCss } from "@/src/core/frame/proxyCss";
+import { sourcePathnameFromRoute } from "@/src/core/frame/urlRewrite";
+import { syncSessionFromRequest } from "@/src/server/auth";
+import { findConfirmedWebsite } from "@/src/server/d1";
 import {
   OutboundFetchError,
   fetchOutboundUrl,
   readResponseArrayBuffer,
   readResponseText,
-} from "@/shell/server/outboundFetch";
+} from "@/src/server/outboundFetch";
 
 const PROXY_FETCH_TIMEOUT_MS = 10_000;
 const PROXY_MAX_REDIRECTS = 5;
@@ -99,7 +99,7 @@ export async function GET(
     if (isScript || isScriptFile) {
       const contentType =
         (pathname.endsWith(".ts") || pathname.endsWith(".mts") || pathname.endsWith(".tsx"))
-        && !ct.includes("text/")
+          && !ct.includes("text/")
           ? "application/javascript; charset=utf-8"
           : ct || "application/javascript; charset=utf-8";
 

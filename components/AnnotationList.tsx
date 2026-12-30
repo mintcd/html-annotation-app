@@ -9,7 +9,7 @@ import ActionDialog from "./ActionDialog";
 import CommentEditor from "./CommentEditor";
 import EmptyState from "./EmptyState";
 import { useAnnotationContextOptional } from "./Annotator.context";
-import { sanitizeAnnotationHtml } from "../core/annotation/dom/sanitizeHtml";
+import { sanitizeAnnotationHtml } from "../src/core/annotation/dom/sanitizeHtml";
 import styles from "./styles/AnnotationList.styles";
 
 type AnnotationListProps = {

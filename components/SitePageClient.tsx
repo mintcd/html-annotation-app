@@ -4,9 +4,9 @@ import { useEffect, useState } from "react";
 import Annotator from "@/components/Annotator";
 import Loader from "@/components/Loader";
 import { useDatabase, useLiveQuery, useSyncStatus } from "@/lib/sync";
-import { pageFromRow } from "@/core/domain/records";
-import { useAuthSession } from "@/shell/sync/AuthSyncProvider";
-import { ensurePage } from "@/shell/sync/syncWrites";
+import { pageFromRow } from "@/src/core/domain/records";
+import { useAuthSession } from "@/src/sync/AuthSyncProvider";
+import { ensurePage } from "@/src/sync/syncWrites";
 
 type SitePageClientProps = {
   pageUrl: string;

@@ -6,7 +6,7 @@ import {
   scopedWebpageStorageKey,
   normalizeWebpageStoragePath,
   webpageStorageKey,
-} from '../core/frame/pastedHtml.ts';
+} from '../src/core/frame/pastedHtml.ts';
 
 test('builds the root pasted HTML storage key from a route site id', () => {
   assert.equal(webpageStorageKey('example-com', undefined), 'example-com');

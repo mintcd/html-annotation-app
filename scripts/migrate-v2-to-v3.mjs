@@ -20,7 +20,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { planV2ToV3Migration } from "../core/domain/v2Migration.ts";
+import { planV2ToV3Migration } from "../src/core/domain/v2Migration.ts";
 
 function sqlString(value) {
   return `'${String(value).replace(/'/g, "''")}'`;

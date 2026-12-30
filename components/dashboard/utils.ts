@@ -1,4 +1,4 @@
-import { normalizeUrl } from "../../core/utils/url";
+import { normalizeUrl } from "../../src/core/utils/url";
 import type { AnnotationPage, PageGroup } from "./types";
 
 export function toAbsoluteUrl(rawUrl: string): string | null {

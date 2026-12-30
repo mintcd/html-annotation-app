@@ -2,8 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSyncEngine } from "../lib/sync";
-import { formatSyncError, isLocalSyncStorageError } from "../core/auth/syncRecovery";
-import { useAuthSession } from "../shell/sync/AuthSyncProvider";
+import { formatSyncError, isLocalSyncStorageError } from "../src/core/auth/syncRecovery";
+import { useAuthSession } from "../src/sync/AuthSyncProvider";
 import ActionDialog from "./ActionDialog";
 
 type Issue = {
@@ -45,16 +45,16 @@ function SignedOutSessionErrorDialog({
         retrying
           ? []
           : [
-              { label: "Keep working", action: () => setDismissedKey(detail), variant: "neutral" },
-              {
-                label: "Retry",
-                action: () => {
-                  setRetrying(true);
-                  void onRetry().finally(() => setRetrying(false));
-                },
-                variant: "primary",
+            { label: "Keep working", action: () => setDismissedKey(detail), variant: "neutral" },
+            {
+              label: "Retry",
+              action: () => {
+                setRetrying(true);
+                void onRetry().finally(() => setRetrying(false));
               },
-            ]
+              variant: "primary",
+            },
+          ]
       }
       message={(
         <div aria-busy={retrying}>
@@ -189,14 +189,14 @@ function SignedInSyncRecoveryDialog() {
           ? []
           : issue.localStorageFailure
             ? [
-                { label: "Keep working", action: dismiss, variant: "neutral" },
-                { label: "Retry", action: () => { void run("retry"); }, variant: "secondary" },
-                { label: "Reset and reload", action: () => { void run("reset"); }, variant: "destructive" },
-              ]
+              { label: "Keep working", action: dismiss, variant: "neutral" },
+              { label: "Retry", action: () => { void run("retry"); }, variant: "secondary" },
+              { label: "Reset and reload", action: () => { void run("reset"); }, variant: "destructive" },
+            ]
             : [
-                { label: "Keep working", action: dismiss, variant: "neutral" },
-                { label: "Retry", action: () => { void run("retry"); }, variant: "primary" },
-              ]
+              { label: "Keep working", action: dismiss, variant: "neutral" },
+              { label: "Retry", action: () => { void run("retry"); }, variant: "primary" },
+            ]
       }
       message={(
         <div aria-busy={busy}>

@@ -38,6 +38,7 @@ type TextAnchor = {
   exact: string;
   prefix: string;
   suffix: string;
+  transientOffsets?: boolean;
 };
 
 type Annotation = {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { authorize } from "../authorize.ts";
-import { evaluateSyncAuthorization } from "../core/auth/syncServerAuth.ts";
+import { evaluateSyncAuthorization } from "../src/core/auth/syncServerAuth.ts";
 
 function syncRequest(headers: Record<string, string>) {
   return new Request("https://app.example/api/sync", {

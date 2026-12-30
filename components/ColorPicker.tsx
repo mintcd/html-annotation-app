@@ -1,6 +1,6 @@
 "use client";
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useHotkey, useMobile } from "../hooks";
+import { useHotkey, useMobile } from "../src/hooks";
 import colorPickerStyles from "./styles/ColorPicker.styles";
 import { useAnnotationContextOptional } from "./Annotator.context";
 

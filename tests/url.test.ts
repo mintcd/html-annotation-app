@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { normalizeUrl, toAnnotatorPath } from '../core/utils/url.ts';
+import { normalizeUrl, toAnnotatorPath } from '../src/core/utils/url.ts';
 
 test('keeps source directory semantics and fragments in annotator routes', () => {
   const sourceUrl = 'https://plato.stanford.edu/entries/time/#Fata';

@@ -8,12 +8,12 @@ import {
   selectLatestPageNote,
   siteIdForOrigin,
   validateHighlightColorInput,
-} from "../core/domain/records.ts";
+} from "../src/core/domain/records.ts";
 import {
   buildPageDeletePlan,
   composeLibraryPages,
   filterLibraryPages,
-} from "../core/domain/library.ts";
+} from "../src/core/domain/library.ts";
 
 test("normalizes 3- and 6-digit hex colors and rejects invalid values", () => {
   assert.equal(normalizeHexColor("#ABC"), "#aabbcc");

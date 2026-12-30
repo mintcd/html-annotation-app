@@ -1,11 +1,11 @@
-import { getEnv } from "@/shell/server/env";
+import { getEnv } from "@/src/server/env";
 import {
   ANONYMOUS_USER_ID,
   SYNC_USER_COOKIE,
   normalizeUserId,
   syncSessionForUserId,
   type SyncSession,
-} from "@/core/auth/syncIdentity";
+} from "@/src/core/auth/syncIdentity";
 
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
 

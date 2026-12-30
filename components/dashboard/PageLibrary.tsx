@@ -17,11 +17,11 @@ import {
   FiUser,
   FiX,
 } from "react-icons/fi";
-import { normalizeUrl } from "../../core/utils/url";
-import { normalizeHexColor } from "../../core/domain/records";
+import { normalizeUrl } from "../../src/core/utils/url";
+import { normalizeHexColor } from "../../src/core/domain/records";
 import type { AnnotationPage } from "./types";
 import { formatUpdatedAt, getPageLocation, groupPagesBySite } from "./utils";
-import { useClickOutside } from "@/hooks";
+import { useClickOutside } from "@/src/hooks";
 
 const SETTINGS_COLOR_GRID = [
   '#fff475',

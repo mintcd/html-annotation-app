@@ -5,7 +5,7 @@ import { useAnnotationContext } from './Annotator.context';
 import { useAnnotatorOverlayOptional } from './AnnotatorOverlay.context';
 import { Save, Times } from './icons';
 import { Button } from './design-system/button';
-import { useCoarsePointer } from '../hooks';
+import { useCoarsePointer } from '../src/hooks';
 import sticksStyles from './styles/Sticks.styles';
 import {
   cleanHtml,
@@ -15,7 +15,7 @@ import {
   highlightRange,
   convertRangeToHtml,
   removeHighlights,
-} from '../shell/dom';
+} from '../src/browser';
 
 type Boundary = 'start' | 'end';
 

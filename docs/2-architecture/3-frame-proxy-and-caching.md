@@ -29,18 +29,28 @@ flowchart TD
 
 ## Pure HTML/CSS transforms and proxy shells (`SR304`–`SR309`)
 
-All document and URL transformation logic lives in pure `core/frame/` modules, leaving `/frame` and `/proxy` route handlers as thin I/O shells:
+All document and URL correctness logic lives in pure `src/core/frame/` modules, leaving `/frame` and `/proxy` route handlers as thin I/O adapters and moving optional frame enhancements into `src/plugins/`:
 
-- **Fetched HTML ([core/frame/transformHtml.ts](../../core/frame/transformHtml.ts), [core/frame/rewriteHtml.ts](../../core/frame/rewriteHtml.ts), [core/frame/sourceBase.ts](../../core/frame/sourceBase.ts), [core/frame/urlRewrite.ts](../../core/frame/urlRewrite.ts)):**
-  - `transformFetchedFrameHtml()` derives the source base from the **final response URL after redirects** and any authored `<base>`, embeds `<meta name="annotation-source-base">`, installs `<base href="{appOrigin}/proxy/{site}/{path}?{query}">` for same-origin bases (keeping external bases external), rewrites root-relative/absolute/`srcset`/inline-CSS same-origin references to `/proxy/{site}/...`, resolves `<a href>` and `<form action>` to absolute source URLs (including `#fragments`), strips CSP/`X-Frame-Options` meta tags, resource hints, and `BLOCKED_SCRIPT_HOSTS`, drops `integrity` from proxied stylesheet `<link>` tags, and injects dark-mode proxy styles ([core/frame/darkModeProxy.ts](../../core/frame/darkModeProxy.ts)).
-- **Asset proxy ([app/proxy/\[site\]/\[\[...path\]\]/route.ts](../../app/proxy/%5Bsite%5D/%5B%5B...path%5D%5D/route.ts) & [core/frame/proxyCss.ts](../../core/frame/proxyCss.ts)):**
+- **Fetched HTML ([src/core/frame/transformHtml.ts](../../src/core/frame/transformHtml.ts), [src/core/frame/rewriteHtml.ts](../../src/core/frame/rewriteHtml.ts), [src/core/frame/sourceBase.ts](../../src/core/frame/sourceBase.ts), [src/core/frame/urlRewrite.ts](../../src/core/frame/urlRewrite.ts)):**
+  - `transformFetchedFrameHtml()` derives the source base from the **final response URL after redirects** and any authored `<base>`, embeds `<meta name="annotation-source-base">`, installs `<base href="{appOrigin}/proxy/{site}/{path}?{query}">` for same-origin bases (keeping external bases external), rewrites root-relative/absolute/`srcset`/inline-CSS same-origin references to `/proxy/{site}/...`, resolves `<a href>` and `<form action>` to absolute source URLs (including `#fragments`), strips CSP/`X-Frame-Options` meta tags, resource hints, and `BLOCKED_SCRIPT_HOSTS`, drops `integrity` from proxied stylesheet `<link>` tags, and executes any registered server-side `htmlTransforms` (such as [injectFrameDarkModeStyles](../../src/plugins/dark-mode/proxy.ts)).
+- **Asset proxy ([app/proxy/\[site\]/\[\[...path\]\]/route.ts](../../app/proxy/%5Bsite%5D/%5B%5B...path%5D%5D/route.ts) & [src/core/frame/proxyCss.ts](../../src/core/frame/proxyCss.ts)):**
   - Resolves `Website` origin via `findConfirmedWebsite()`, buffers up to `10 MiB`, rewrites same-origin CSS `url(...)` and qualified `@import` rules against the final stylesheet URL via `rewriteProxyCss()`, passes JS unchanged, and does **not** forward `SiteCookie`.
-- **Middleware fallback ([proxy.ts](../../proxy.ts) & [core/frame/routing.ts](../../core/frame/routing.ts)):**
+- **Middleware fallback ([proxy.ts](../../proxy.ts) & [src/core/frame/routing.ts](../../src/core/frame/routing.ts)):**
   - `frameRequestRewrite()` remaps eligible `GET`/`HEAD`/`OPTIONS` non-document subresources to `/proxy/{site}/...` only when the same-origin `Referer` starts with `/frame/{site}` or `/proxy/{site}`, and rewrites iframe navigations (`Sec-Fetch-Dest: iframe`) from `/{site}/...` or `/proxy/{site}/...` to `/frame/{site}/...` preserving trailing slashes and queries (`?frame` has no effect).
-- **Outbound URL policy vs. fetch I/O ([core/frame/outboundPolicy.ts](../../core/frame/outboundPolicy.ts) & [shell/server/outboundFetch.ts](../../shell/server/outboundFetch.ts)):**
+- **Outbound URL policy vs. fetch I/O ([src/core/frame/outboundPolicy.ts](../../src/core/frame/outboundPolicy.ts) & [src/server/outboundFetch.ts](../../src/server/outboundFetch.ts)):**
   - Pure `validateOutboundUrl()` rejects non-HTTP(S) schemes, credentials, and private/local/reserved literal hosts on input and final URLs.
   - `readResponseText()` / `readResponseArrayBuffer()` enforce `5 MiB` (frame HTML) and `10 MiB` (proxy asset) caps.
   - Unknown sites, non-2xx upstream responses, and fetch/read errors return HTTP `200` with `buildFrameErrorHtml()` (`meta[name="frame-error"]` + `X-Annotation-Frame-Error: 1` + `Cache-Control: no-store`).
+
+## Frame plugins (`src/plugins/`)
+
+Optional frame behaviors are decoupled from `src/core/frame/` and `src/browser/useAnnotationSession.ts` via [FramePluginProvider](../../src/plugins/FramePluginProvider.tsx):
+
+- **Dark mode ([src/plugins/dark-mode/](../../src/plugins/dark-mode/index.tsx)):** Server `htmlTransforms` pre-injection (`injectFrameDarkModeStyles`), client DOM class toggle (`applyFrameDarkMode`), `localStorage` preference, `useDarkMode()`, and drop-anywhere `<DarkModeToggle />`.
+- **Reading mode ([src/plugins/reading-mode/](../../src/plugins/reading-mode/index.tsx)):** Focused content isolation (`applyReadingMode` + `findBestContentNode`), `localStorage` preference, `useReadingMode()`, and drop-anywhere `<ReadingModeToggle />`.
+- **External link interception ([src/plugins/external-links/](../../src/plugins/external-links/index.tsx)):** Pure `resolveExternalLinkHref()`, iframe `click` interceptor, and `<ExternalLinkDialog />` rendered via `<FramePluginDialogs />`.
+- **Paste HTML recovery UI ([src/plugins/paste-html/](../../src/plugins/paste-html/index.tsx)):** Drop-anywhere `<PasteHtmlButton />`, `<PasteHtmlErrorToast />` (`<FramePluginFeedback />`), and `<PasteHtmlOverlayDialog />` (`<FramePluginDialogs />`), backed by the server R2 frame source (`POST /api/webpages` + `src/core/frame/pastedHtml.ts`).
+- **Cookie-banner cleanup ([src/plugins/cookie-cleanup/](../../src/plugins/cookie-cleanup/index.ts)):** Headless `MutationObserver` cleanup of consent overlays.
 
 ## Pasted HTML fallback (`SR311`–`SR313`)
 
