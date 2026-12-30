@@ -14,12 +14,13 @@ export function applyFrameDarkMode(doc: Document, _contentRoot?: HTMLElement | n
 
   let style = doc.getElementById(DARK_MODE_STYLE_ID) as HTMLStyleElement | null;
   const createdStyle = !style;
+  const previousStyleText = style?.textContent ?? null;
   if (!style) {
     style = doc.createElement("style");
     style.id = DARK_MODE_STYLE_ID;
-    style.textContent = FRAME_DARK_MODE_CSS;
     (doc.head || doc.documentElement).appendChild(style);
   }
+  style.textContent = FRAME_DARK_MODE_CSS;
 
   html.classList.add(DARK_MODE_CLASS);
   body.classList.add(DARK_MODE_CLASS);
@@ -32,5 +33,6 @@ export function applyFrameDarkMode(doc: Document, _contentRoot?: HTMLElement | n
     if (!bodyHadClass) body.classList.remove(DARK_MODE_CLASS);
     if (!htmlHadClass) html.classList.remove(DARK_MODE_CLASS);
     if (createdStyle) style?.remove();
+    else if (style && previousStyleText !== null) style.textContent = previousStyleText;
   };
 }

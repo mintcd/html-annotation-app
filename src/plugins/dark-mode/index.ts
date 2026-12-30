@@ -86,7 +86,6 @@ export function useDarkMode(): DarkModePluginState | undefined {
 }
 
 export { applyFrameDarkMode } from "./dom.ts";
-export { injectFrameDarkModeStyles } from "./proxy.ts";
 export {
   DARK_MODE_CLASS,
   DARK_MODE_STYLE_ID,

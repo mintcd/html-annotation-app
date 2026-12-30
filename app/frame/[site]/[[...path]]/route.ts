@@ -8,7 +8,6 @@ import {
   transformStoredFrameHtml,
 } from "@/src/core/frame/transformHtml";
 import { sourcePathnameFromRoute } from "@/src/core/frame/rewrite-urls";
-import { injectFrameDarkModeStyles } from "@/src/plugins/dark-mode/proxy";
 import { syncSessionFromRequest } from "@/src/server/auth";
 import { findConfirmedSiteCookie, findConfirmedWebsite } from "@/src/server/d1";
 import { getEnv } from "@/src/server/env";
@@ -86,7 +85,6 @@ export async function GET(
         transformStoredFrameHtml({
           html: storedHtml,
           targetUrl,
-          htmlTransforms: [injectFrameDarkModeStyles],
         }),
       );
     }
@@ -132,7 +130,6 @@ export async function GET(
       siteOrigin,
       finalUrl,
       appOrigin: reqUrl.origin,
-      htmlTransforms: [injectFrameDarkModeStyles],
     }),
   );
 }
