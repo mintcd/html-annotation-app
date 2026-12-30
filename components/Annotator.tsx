@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { useAnnotationSession } from "../src/browser/useAnnotationSession";
 import {
   DEFAULT_FRAME_PLUGINS,
@@ -9,17 +9,19 @@ import {
   type FrameHostContext,
   type FramePlugin,
 } from "../src/plugins";
-import { AnnotationContext } from "./Annotator.context";
+import {
+  AnnotationDataProvider,
+  HighlightColorProvider,
+} from "./providers";
 import {
   AnnotatorOverlayProvider,
-  useAnnotatorOverlay,
-} from "./AnnotatorOverlay.context";
-import {
   ContextualLayer,
   DialogLayer,
   FeedbackLayer,
   OverlayRoot,
   WorkspaceLayer,
+  useOverlayActions,
+  useOverlayDialog,
 } from "./overlay";
 import AnnotationsPanel from "./AnnotationsPanel";
 import SelectionToolbar from "./SelectionToolbar";
@@ -41,6 +43,47 @@ export type AnnotatorProps = {
   plugins?: readonly FramePlugin<unknown>[];
 };
 
+type BaseFrameHost = Omit<FrameHostContext, "dialog">;
+
+/**
+ * Isolates `useOverlayDialog()` subscription so dialog open/close transitions
+ * never re-render `AnnotatorWorkspace`, the `<iframe>`, or the annotation data
+ * subtree passed in as `children`.
+ */
+function AnnotatorPluginBridge({
+  baseHost,
+  plugins,
+  children,
+}: {
+  readonly baseHost: BaseFrameHost;
+  readonly plugins: readonly FramePlugin<unknown>[];
+  readonly children: ReactNode;
+}) {
+  const overlayDialog = useOverlayDialog();
+  const overlayActions = useOverlayActions();
+
+  const dialog = useMemo<FrameDialogController>(
+    () => ({
+      activePluginId: overlayDialog.type === "plugin" ? overlayDialog.pluginId : null,
+      payload: overlayDialog.type === "plugin" ? overlayDialog.payload : undefined,
+      open: overlayActions.openPluginDialog,
+      close: overlayActions.closeDialog,
+    }),
+    [overlayActions.closeDialog, overlayActions.openPluginDialog, overlayDialog],
+  );
+
+  const frameHost = useMemo<FrameHostContext>(
+    () => ({ ...baseHost, dialog }),
+    [baseHost, dialog],
+  );
+
+  return (
+    <FramePluginProvider host={frameHost} plugins={plugins}>
+      {children}
+    </FramePluginProvider>
+  );
+}
+
 export default function Annotator(props: AnnotatorProps) {
   return (
     <AnnotatorOverlayProvider>
@@ -61,7 +104,7 @@ function AnnotatorWorkspace(props: AnnotatorProps) {
     initialTitle,
     plugins = DEFAULT_FRAME_PLUGINS,
   } = props;
-  const overlay = useAnnotatorOverlay();
+
   const session = useAnnotationSession({
     pageId,
     pageUrl,
@@ -84,17 +127,7 @@ function AnnotatorWorkspace(props: AnnotatorProps) {
     openOriginal,
   } = session;
 
-  const dialog = useMemo<FrameDialogController>(
-    () => ({
-      activePluginId: overlay.dialog.type === "plugin" ? overlay.dialog.pluginId : null,
-      payload: overlay.dialog.type === "plugin" ? overlay.dialog.payload : undefined,
-      open: overlay.openPluginDialog,
-      close: overlay.closeDialog,
-    }),
-    [overlay.closeDialog, overlay.dialog, overlay.openPluginDialog],
-  );
-
-  const frameHost = useMemo<FrameHostContext>(
+  const baseHost = useMemo<BaseFrameHost>(
     () => ({
       frame,
       document: frameDocument,
@@ -108,7 +141,6 @@ function AnnotatorWorkspace(props: AnnotatorProps) {
         path: frameStoragePath,
         search: frameStorageSearch,
       },
-      dialog,
       reloadFrame,
       openInAnnotator,
       openOriginal,
@@ -124,7 +156,6 @@ function AnnotatorWorkspace(props: AnnotatorProps) {
       frameSiteId,
       frameStoragePath,
       frameStorageSearch,
-      dialog,
       reloadFrame,
       openInAnnotator,
       openOriginal,
@@ -145,41 +176,37 @@ function AnnotatorWorkspace(props: AnnotatorProps) {
         style={{ width: "100%", height: "100dvh", border: "none", display: "block" }}
       />
 
-      <FramePluginProvider host={frameHost} plugins={plugins}>
-        <AnnotationContext
+      <AnnotatorPluginBridge baseHost={baseHost} plugins={plugins}>
+        <AnnotationDataProvider
           initialAnnotations={initialAnnotations}
           pageId={pageId}
           pageUrl={pageUrl}
           session={session}
         >
-          <OverlayRoot>
-            <WorkspaceLayer>
-              <AnnotationsPanel
-                open={overlay.panel.type === "annotations"}
-                onOpenChange={(open) => {
-                  if (open) overlay.openAnnotations();
-                  else overlay.closePanel();
-                }}
-              />
-            </WorkspaceLayer>
+          <HighlightColorProvider>
+            <OverlayRoot>
+              <WorkspaceLayer>
+                <AnnotationsPanel />
+              </WorkspaceLayer>
 
-            <ContextualLayer>
-              <SelectionToolbar />
-              <FocusedAnnotationToolbar />
-            </ContextualLayer>
+              <ContextualLayer>
+                <SelectionToolbar />
+                <FocusedAnnotationToolbar />
+              </ContextualLayer>
 
-            <FeedbackLayer>
-              {!ready && <Loader />}
-              <PasteHtmlErrorToast />
-            </FeedbackLayer>
+              <FeedbackLayer>
+                {!ready && <Loader />}
+                <PasteHtmlErrorToast />
+              </FeedbackLayer>
 
-            <DialogLayer>
-              <HrefClickDialog />
-              <PasteHtmlDialog />
-            </DialogLayer>
-          </OverlayRoot>
-        </AnnotationContext>
-      </FramePluginProvider>
+              <DialogLayer>
+                <HrefClickDialog />
+                <PasteHtmlDialog />
+              </DialogLayer>
+            </OverlayRoot>
+          </HighlightColorProvider>
+        </AnnotationDataProvider>
+      </AnnotatorPluginBridge>
     </>
   );
 }

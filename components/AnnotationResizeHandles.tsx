@@ -1,8 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useAnnotationContext } from './Annotator.context';
-import { useAnnotatorOverlayOptional } from './AnnotatorOverlay.context';
+import {
+  useAnnotationActions,
+  useAnnotationRecords,
+  useFrameSession,
+} from './providers';
+import {
+  useOverlayActionsOptional,
+  useOverlayContextualOptional,
+} from './overlay';
 import { Save, Times } from './icons';
 import { Button } from './design-system/button';
 import { useCoarsePointer } from '../src/hooks';
@@ -227,14 +234,12 @@ function restoreUserSelection(snapshot: UserSelectSnapshot | null): void {
 }
 
 export default function AnnotationResizeHandles({ annotationId, onResize }: Props) {
-  const {
-    annotations,
-    session,
-    updateAnnotation,
-  } = useAnnotationContext();
-  const overlay = useAnnotatorOverlayOptional();
-  const contextual = overlay?.contextual;
-  const showHighlight = overlay?.showHighlight;
+  const { session } = useFrameSession();
+  const { annotations } = useAnnotationRecords();
+  const { updateAnnotation } = useAnnotationActions();
+  const contextual = useOverlayContextualOptional();
+  const overlayActions = useOverlayActionsOptional();
+  const showHighlight = overlayActions?.showHighlight;
   const { isCoarsePointer: coarse, isResolved: pointerCapabilityResolved } = useCoarsePointer();
   const nativeResizeActive = Boolean(
     coarse

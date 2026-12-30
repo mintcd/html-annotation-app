@@ -4,16 +4,24 @@ import { useRef, useState, useEffect, useCallback } from "react";
 import { Highlighter } from "./icons";
 import { Button } from "./design-system/button";
 import useMenuStyles from "./styles/MenuOnRange.styles";
-import { useAnnotationContext } from "./Annotator.context";
+import {
+  useAnnotationActions,
+  useFrameSession,
+  useHighlightPalette,
+} from "./providers";
 import { useDebouncedCallback, useMobile } from "@/src/hooks";
-import { useAnnotatorOverlayOptional } from "@/components/AnnotatorOverlay.context";
+import {
+  useOverlayActionsOptional,
+  useOverlayContextualOptional,
+} from "./overlay";
 import { cleanHtml, convertRangeToHtml, createTextAnchor, highlightRange } from "@/src/browser";
 
 export default function SelectionToolbar() {
-  const { currentHighlightColor } = useAnnotationContext();
+  const { currentHighlightColor } = useHighlightPalette();
+  const { session } = useFrameSession();
   const menuRef = useRef<HTMLButtonElement>(null);
   const { range, createHighlight } = useAnnotationSelection(menuRef);
-  const styles = useMenuStyles(menuRef, range);
+  const styles = useMenuStyles(menuRef, range, session.frame);
 
   return (
     range &&
@@ -43,23 +51,31 @@ function rangeInsideRoot(range: Range, root: HTMLElement): boolean {
 export function useAnnotationSelection(menuRef: React.RefObject<HTMLElement | null>) {
   const [range, setRange] = useState<Range | null>(null);
   const { isMobile } = useMobile();
-  const { session, addAnnotation, currentHighlightColor } = useAnnotationContext();
-  const overlay = useAnnotatorOverlayOptional();
+  const { session } = useFrameSession();
+  const { addAnnotation } = useAnnotationActions();
+  const { currentHighlightColor } = useHighlightPalette();
+  const contextual = useOverlayContextualOptional();
+  const overlayActions = useOverlayActionsOptional();
+  const contextualRef = useRef(contextual);
+
+  useEffect(() => {
+    contextualRef.current = contextual;
+  }, [contextual]);
 
   const updateRange = useCallback((nextRange: Range | null) => {
     setRange(nextRange);
-    if (nextRange) overlay?.showSelection();
-    else if (overlay?.contextual.type === 'selection') overlay.clearContextual();
-  }, [overlay]);
+    if (nextRange) overlayActions?.showSelection();
+    else if (contextualRef.current?.type === 'selection') overlayActions?.clearContextual();
+  }, [overlayActions]);
 
-  const visibleRange = overlay
-    ? overlay.contextual.type === 'selection' ? range : null
+  const visibleRange = contextual
+    ? contextual.type === 'selection' ? range : null
     : range;
 
   const finalizeFromSelection = useCallback(() => {
     const iframeDoc = session.document;
     if (
-      overlay?.contextual.type === 'resize'
+      contextualRef.current?.type === 'resize'
       || iframeDoc?.documentElement.dataset.annotationResizeId
     ) return;
 
@@ -84,7 +100,7 @@ export function useAnnotationSelection(menuRef: React.RefObject<HTMLElement | nu
     }
 
     updateRange(r);
-  }, [session.document, session.frame, session.root, overlay?.contextual.type, updateRange]);
+  }, [session.document, session.frame, session.root, updateRange]);
 
   // Debounced fallback used for selection handle drags on mobile
   const debouncedFinalize = useDebouncedCallback(finalizeFromSelection as (...args: unknown[]) => void, 100);
@@ -93,11 +109,11 @@ export function useAnnotationSelection(menuRef: React.RefObject<HTMLElement | nu
   const handleSelectionChanging = useCallback(() => {
     const iframeDoc = session.document;
     if (
-      overlay?.contextual.type === 'resize'
+      contextualRef.current?.type === 'resize'
       || iframeDoc?.documentElement.dataset.annotationResizeId
     ) return;
     updateRange(null);
-  }, [session.document, overlay?.contextual.type, updateRange]);
+  }, [session.document, updateRange]);
 
   const handlePointerUp = useCallback(() => {
     window.requestAnimationFrame(finalizeFromSelection);

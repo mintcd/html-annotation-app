@@ -55,13 +55,13 @@ class PluginStateStore {
 }
 
 type FramePluginRegistryValue = {
-  readonly host: FrameHostContext;
   readonly plugins: readonly FramePlugin<unknown>[];
   readonly pluginIds: ReadonlySet<string>;
   readonly store: PluginStateStore;
 };
 
 const FramePluginRegistryContext = createContext<FramePluginRegistryValue | null>(null);
+const FrameHostReactContext = createContext<FrameHostContext | null>(null);
 
 function PluginRunner({
   plugin,
@@ -105,28 +105,30 @@ export function FramePluginProvider({
     [plugins],
   );
 
-  const value = useMemo<FramePluginRegistryValue>(
-    () => ({ host, plugins, pluginIds, store }),
-    [host, pluginIds, plugins, store],
+  const registryValue = useMemo<FramePluginRegistryValue>(
+    () => ({ plugins, pluginIds, store }),
+    [pluginIds, plugins, store],
   );
 
   return (
-    <FramePluginRegistryContext.Provider value={value}>
-      {plugins.map((plugin) => (
-        <PluginRunner
-          key={plugin.id}
-          plugin={plugin}
-          host={host}
-          store={store}
-        />
-      ))}
-      {children}
+    <FramePluginRegistryContext.Provider value={registryValue}>
+      <FrameHostReactContext.Provider value={host}>
+        {plugins.map((plugin) => (
+          <PluginRunner
+            key={plugin.id}
+            plugin={plugin}
+            host={host}
+            store={store}
+          />
+        ))}
+        {children}
+      </FrameHostReactContext.Provider>
     </FramePluginRegistryContext.Provider>
   );
 }
 
 export function useFrameHost(): FrameHostContext | null {
-  return useContext(FramePluginRegistryContext)?.host ?? null;
+  return useContext(FrameHostReactContext);
 }
 
 export function useHasFramePlugin(plugin: FramePlugin<unknown>): boolean {

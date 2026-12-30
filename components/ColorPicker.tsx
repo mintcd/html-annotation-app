@@ -2,7 +2,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useHotkey, useMobile } from "../src/hooks";
 import colorPickerStyles from "./styles/ColorPicker.styles";
-import { useAnnotationContextOptional } from "./Annotator.context";
+import { useFrameSessionOptional } from "./providers";
 
 type ColorPickerProps = {
   colors: readonly HighlightColor[];
@@ -34,12 +34,12 @@ export default function ColorPicker({
   const [activeColor, setActiveColor] = useState<string | null>(null);
   const colorButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const previouslyFocused = useRef<HTMLElement | null>(null);
-  const annotationCtx = useAnnotationContextOptional();
+  const frameSession = useFrameSessionOptional();
 
   const computedAnchorRect = useMemo(() => {
     if (!anchorId) return anchorRect ?? null;
-    return annotationCtx?.session.getHighlightRect(anchorId) ?? anchorRect ?? null;
-  }, [anchorId, anchorRect, annotationCtx?.session]);
+    return frameSession?.session.getHighlightRect(anchorId) ?? anchorRect ?? null;
+  }, [anchorId, anchorRect, frameSession?.session]);
 
   useEffect(() => {
     previouslyFocused.current = document.activeElement as HTMLElement | null;

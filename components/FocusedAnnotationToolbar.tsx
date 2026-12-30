@@ -1,8 +1,16 @@
 "use client";
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import ColorPicker from "./ColorPicker";
-import { useAnnotationContext } from "./Annotator.context";
-import { useAnnotatorOverlayOptional } from "./AnnotatorOverlay.context";
+import {
+  useAnnotationActions,
+  useAnnotationRecords,
+  useFrameSession,
+  useHighlightPalette,
+} from "./providers";
+import {
+  useOverlayActionsOptional,
+  useOverlayContextualOptional,
+} from "./overlay";
 import { useCoarsePointer } from "../src/hooks";
 import { Delete, Highlighter, Comment, Resize, Send } from "./icons";
 import { IconButton } from "./design-system/icon-button";
@@ -30,8 +38,7 @@ type FocusedHighlightMenuProps = {
 };
 
 function FocusedHighlightMenu({ activeAnnotationId, setFocusedId }: FocusedHighlightMenuProps) {
-  const [showColorPicker, setShowColorPicker] = useState(false);
-  const [showCommentInput, setShowCommentInput] = useState(false);
+  const [fallbackSubmenu, setFallbackSubmenu] = useState<'none' | 'color' | 'comment'>('none');
   const [commentText, setCommentText] = useState("");
   const [textareaFocus, setTextareaFocus] = useState(false);
   const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null);
@@ -41,18 +48,22 @@ function FocusedHighlightMenu({ activeAnnotationId, setFocusedId }: FocusedHighl
   const commentTextareaRef = useRef<HTMLTextAreaElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const commentButtonRef = useRef<HTMLButtonElement>(null);
-  const {
-    session,
-    annotations,
-    deleteAnnotation,
-    highlightColors,
-    setCurrentHighlightColor,
-    updateAnnotation,
-  } = useAnnotationContext();
-  const overlay = useAnnotatorOverlayOptional();
+  const { session } = useFrameSession();
+  const { annotations } = useAnnotationRecords();
+  const { deleteAnnotation, updateAnnotation } = useAnnotationActions();
+  const { highlightColors, setCurrentHighlightColor } = useHighlightPalette();
+  const contextual = useOverlayContextualOptional();
+  const overlayActions = useOverlayActionsOptional();
   const { isCoarsePointer } = useCoarsePointer();
-  const isResizeMode = overlay?.contextual.type === 'resize'
-    && overlay.contextual.annotationId === activeAnnotationId;
+  const showColorPicker = contextual
+    ? contextual.type === 'color' && contextual.annotationId === activeAnnotationId
+    : fallbackSubmenu === 'color';
+  const showCommentInput = contextual
+    ? contextual.type === 'comment' && contextual.annotationId === activeAnnotationId
+    : fallbackSubmenu === 'comment';
+  const isResizeMode = contextual?.type === 'resize'
+    && contextual.annotationId === activeAnnotationId;
+  const isTextareaFocused = showCommentInput && textareaFocus;
 
   useEffect(() => {
     if (showCommentInput && commentTextareaRef.current) {
@@ -100,7 +111,7 @@ function FocusedHighlightMenu({ activeAnnotationId, setFocusedId }: FocusedHighl
     };
   }, [measureAnchor, session.document, session.frame, session.root]);
 
-  const styles = useMenuOnFocusStyles(menuRef, anchorRect, textareaFocus, commentAnchor);
+  const styles = useMenuOnFocusStyles(menuRef, anchorRect, isTextareaFocused, commentAnchor);
   const currentAnnotation = annotations.find((annotation) => annotation.id === activeAnnotationId);
 
   const handleColorSelect = (id: string, newColor: string) => {
@@ -110,28 +121,27 @@ function FocusedHighlightMenu({ activeAnnotationId, setFocusedId }: FocusedHighl
     setCurrentHighlightColor(newColor);
 
     // Close color picker and menu
-    setShowColorPicker(false);
+    setFallbackSubmenu('none');
     setFocusedId(null);
   };
 
   function handleChangeStyle(e: React.MouseEvent<HTMLButtonElement>) {
     if (!activeAnnotationId) return;
     if (highlightColors.length === 0) return;
-    setShowCommentInput(false);
     setColorPickerAnchor(e.currentTarget.getBoundingClientRect());
-    setShowColorPicker(true);
-    overlay?.openColorPicker(activeAnnotationId);
+    if (overlayActions) overlayActions.openColorPicker(activeAnnotationId);
+    else setFallbackSubmenu('color');
   }
 
   const closeColorPicker = () => {
-    setShowColorPicker(false);
-    if (activeAnnotationId) overlay?.showHighlight(activeAnnotationId);
+    if (overlayActions) overlayActions.showHighlight(activeAnnotationId);
+    else setFallbackSubmenu('none');
   };
 
   const closeCommentInput = () => {
     setTextareaFocus(false);
-    setShowCommentInput(false);
-    if (activeAnnotationId) overlay?.showHighlight(activeAnnotationId);
+    if (overlayActions) overlayActions.showHighlight(activeAnnotationId);
+    else setFallbackSubmenu('none');
   };
 
   const handleToolbarKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -184,11 +194,10 @@ function FocusedHighlightMenu({ activeAnnotationId, setFocusedId }: FocusedHighl
                 tabIndex={toolbarFocusIndex === 0 ? 0 : -1}
                 onFocus={() => setToolbarFocusIndex(0)}
                 onClick={(event) => {
-                  setShowColorPicker(false);
                   setCommentAnchor(event.currentTarget.getBoundingClientRect());
                   setCommentText(currentAnnotation?.comment || "");
-                  setShowCommentInput(true);
-                  overlay?.openCommentEditor(activeAnnotationId);
+                  if (overlayActions) overlayActions.openCommentEditor(activeAnnotationId);
+                  else setFallbackSubmenu('comment');
                 }}
                 title={currentAnnotation?.comment ? "Edit comment" : "Add comment"}
               >
@@ -222,9 +231,9 @@ function FocusedHighlightMenu({ activeAnnotationId, setFocusedId }: FocusedHighl
                   tabIndex={toolbarFocusIndex === 2 ? 0 : -1}
                   onFocus={() => setToolbarFocusIndex(2)}
                   onClick={() => {
-                    setShowColorPicker(false);
-                    setShowCommentInput(false);
-                    overlay?.enterResizeMode(activeAnnotationId);
+                    setTextareaFocus(false);
+                    setFallbackSubmenu('none');
+                    overlayActions?.enterResizeMode(activeAnnotationId);
                   }}
                   title="Resize highlight"
                 >
@@ -292,8 +301,9 @@ function FocusedHighlightMenu({ activeAnnotationId, setFocusedId }: FocusedHighl
                     commentButtonRef.current?.focus();
                   } else if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
                     event.preventDefault();
-                    updateAnnotation({ id: activeAnnotationId, comment: commentText });
-                    setShowCommentInput(false);
+                    void updateAnnotation({ id: activeAnnotationId, comment: commentText });
+                    setTextareaFocus(false);
+                    setFallbackSubmenu('none');
                     setFocusedId(null);
                   }
                 }}
@@ -306,8 +316,9 @@ function FocusedHighlightMenu({ activeAnnotationId, setFocusedId }: FocusedHighl
                 tone="primary"
                 size="small"
                 onClick={() => {
-                  updateAnnotation({ id: activeAnnotationId, comment: commentText });
-                  setShowCommentInput(false);
+                  void updateAnnotation({ id: activeAnnotationId, comment: commentText });
+                  setTextareaFocus(false);
+                  setFallbackSubmenu('none');
                   setFocusedId(null);
                 }}
                 style={styles.saveCommentButton}
@@ -327,24 +338,32 @@ function FocusedHighlightMenu({ activeAnnotationId, setFocusedId }: FocusedHighl
 
 
 export function useActiveAnnotationId() {
-  const [activeAnnotationId, setFocusedId] = useState<string | null>(null);
-  const focusedIdRef = useRef<string | null>(null);
-  const { session } = useAnnotationContext();
-  const overlay = useAnnotatorOverlayOptional();
+  const [fallbackId, setFallbackId] = useState<string | null>(null);
+  const { session } = useFrameSession();
+  const contextual = useOverlayContextualOptional();
+  const overlayActions = useOverlayActionsOptional();
+
+  const overlayAnnotationId = contextual && 'annotationId' in contextual
+    ? contextual.annotationId
+    : null;
+  const activeAnnotationId = overlayActions ? overlayAnnotationId : fallbackId;
+
+  const contextualRef = useRef(contextual);
+  const activeAnnotationIdRef = useRef(activeAnnotationId);
+
+  useEffect(() => {
+    contextualRef.current = contextual;
+    activeAnnotationIdRef.current = activeAnnotationId;
+  }, [activeAnnotationId, contextual]);
 
   const updateFocusedId = useCallback((id: string | null) => {
-    focusedIdRef.current = id;
-    setFocusedId(id);
-    if (id) overlay?.showHighlight(id);
-    else overlay?.clearContextual();
-  }, [overlay]);
-
-  const overlayAnnotationId = overlay && 'annotationId' in overlay.contextual
-    ? overlay.contextual.annotationId
-    : null;
-  const visibleAnnotationId = overlay
-    ? overlayAnnotationId === activeAnnotationId ? activeAnnotationId : null
-    : activeAnnotationId;
+    if (overlayActions) {
+      if (id) overlayActions.showHighlight(id);
+      else overlayActions.clearContextual();
+    } else {
+      setFallbackId(id);
+    }
+  }, [overlayActions]);
 
   useEffect(() => {
     if (!session.ready) return;
@@ -353,6 +372,8 @@ export function useActiveAnnotationId() {
 
     const handleInteraction = (e: Event) => {
       const target = e.target as Element;
+      const currentContextual = contextualRef.current;
+      const currentId = activeAnnotationIdRef.current;
 
       // Native selection handles are used to resize an existing annotation on
       // coarse-pointer devices. Their pointerup can land outside the original
@@ -360,9 +381,9 @@ export function useActiveAnnotationId() {
       // is active.
       if (
         (
-          (overlay?.contextual.type === 'resize'
-            && overlay.contextual.annotationId === focusedIdRef.current)
-          || iDoc.documentElement.dataset.annotationResizeId === focusedIdRef.current
+          (currentContextual?.type === 'resize'
+            && currentContextual.annotationId === currentId)
+          || (currentId !== null && iDoc.documentElement.dataset.annotationResizeId === currentId)
         )
       ) {
         const selection = iDoc.getSelection();
@@ -386,9 +407,6 @@ export function useActiveAnnotationId() {
         const span = target as HTMLSpanElement;
         const id = span.dataset.highlightId;
         if (id) {
-          const currentId = overlay
-            ? overlayAnnotationId === focusedIdRef.current ? focusedIdRef.current : null
-            : focusedIdRef.current;
           updateFocusedId(currentId === id ? null : id);
           return;
         }
@@ -400,9 +418,6 @@ export function useActiveAnnotationId() {
         const span = highlightedSpan as HTMLSpanElement;
         const id = span.dataset.highlightId;
         if (id) {
-          const currentId = overlay
-            ? overlayAnnotationId === focusedIdRef.current ? focusedIdRef.current : null
-            : focusedIdRef.current;
           updateFocusedId(currentId === id ? null : id);
           return;
         }
@@ -425,7 +440,7 @@ export function useActiveAnnotationId() {
       iDoc.removeEventListener('pointerup', handleInteraction);
       iDoc.removeEventListener('keydown', handleKeyDown as EventListener);
     };
-  }, [session.document, session.ready, overlay, overlayAnnotationId, updateFocusedId]);
+  }, [session.document, session.ready, updateFocusedId]);
 
-  return { activeAnnotationId: visibleAnnotationId, setFocusedId: updateFocusedId };
+  return { activeAnnotationId, setFocusedId: updateFocusedId };
 }

@@ -5,20 +5,42 @@ import { useDatabase, useLiveQuery, useSyncStatus } from "../../lib/sync.ts";
 import { highlightColorFromRow } from "../core/domain/records.ts";
 import { seedDefaultHighlightColors } from "./syncWrites.ts";
 
-export function useHighlightColors(): {
+export type HighlightColorsQueryResult = {
   readonly data: HighlightColor[];
   readonly loading: boolean;
+  readonly complete: boolean;
   readonly error: string | undefined;
-} {
+};
+
+/**
+ * Pure reactive highlight-color query without subscribing to `useSyncStatus()`.
+ */
+export function useHighlightColorsQuery(): HighlightColorsQueryResult {
+  const query = useLiveQuery((q) => q.from("HighlightColor").select());
+
+  const data = useMemo(
+    () => query.rows.map(highlightColorFromRow),
+    [query.rows],
+  );
+
+  return {
+    data,
+    loading: query.status === "loading",
+    complete: query.complete,
+    error: query.error?.message,
+  };
+}
+
+/**
+ * Seeds the default highlight palette once the initial sync finishes and the
+ * local replica has no highlight colors. Mount in a leaf component to isolate
+ * `useSyncStatus()` re-renders from the rest of the workspace.
+ */
+export function useSeedDefaultHighlightColors(): void {
   const db = useDatabase();
   const { ready, status } = useSyncStatus();
   const query = useLiveQuery((q) => q.from("HighlightColor").select());
   const seedingRef = useRef(false);
-
-  const colors = useMemo(
-    () => query.rows.map(highlightColorFromRow),
-    [query.rows],
-  );
 
   useEffect(() => {
     if (
@@ -41,10 +63,14 @@ export function useHighlightColors(): {
         seedingRef.current = false;
       });
   }, [db, query.complete, query.rows.length, query.status, ready, status.state]);
+}
 
-  return {
-    data: colors,
-    loading: query.status === "loading",
-    error: query.error?.message,
-  };
+export function useHighlightColors(): {
+  readonly data: HighlightColor[];
+  readonly loading: boolean;
+  readonly error: string | undefined;
+} {
+  useSeedDefaultHighlightColors();
+  const { data, loading, error } = useHighlightColorsQuery();
+  return { data, loading, error };
 }

@@ -1,4 +1,4 @@
-import { isSameOriginUrl, rewriteCssUrls, toProxyAssetUrl } from './urlRewrite.ts';
+import { isSameOriginUrl, rewriteCssUrls, toProxyAssetUrl } from './rewrite-urls.ts';
 
 export function rewriteProxyCss(
   cssText: string,

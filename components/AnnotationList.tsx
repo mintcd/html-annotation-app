@@ -8,7 +8,10 @@ import { Comment, Edit, Save, Times, Trash } from "./icons";
 import ActionDialog from "./ActionDialog";
 import CommentEditor from "./CommentEditor";
 import EmptyState from "./EmptyState";
-import { useAnnotationContextOptional } from "./Annotator.context";
+import {
+  useAnnotationActionsOptional,
+  useAnnotationRecordsOptional,
+} from "./providers";
 import { sanitizeAnnotationHtml } from "../src/core/utils/sanitizeHtml";
 import styles from "./styles/AnnotationList.styles";
 
@@ -68,8 +71,9 @@ export default function AnnotationList({
   onCancelEditingComment,
   onSaveComment,
 }: AnnotationListProps) {
-  const contextData = useAnnotationContextOptional();
-  const annotations = annotationsProp ?? contextData?.annotations ?? [];
+  const annotationRecords = useAnnotationRecordsOptional();
+  const annotationActions = useAnnotationActionsOptional();
+  const annotations = annotationsProp ?? annotationRecords?.annotations ?? [];
   const [commentDraft, setCommentDraft] = useState("");
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
   const commentTextareaRef = useRef<HTMLTextAreaElement>(null);
@@ -94,8 +98,8 @@ export default function AnnotationList({
         {
           label: "Delete",
           action: () => {
-            if (contextData?.deleteAnnotation) {
-              contextData.deleteAnnotation(id);
+            if (annotationActions?.deleteAnnotation) {
+              void annotationActions.deleteAnnotation(id);
             } else {
               onDeleteAnnotation?.(id);
             }
@@ -106,7 +110,7 @@ export default function AnnotationList({
         { label: "Cancel", action: () => setPrompt(null), variant: "neutral" },
       ],
     });
-  }, [contextData, onDeleteAnnotation]);
+  }, [annotationActions, onDeleteAnnotation]);
 
   const handleDeleteComment = useCallback((id: string) => {
     setPrompt({
@@ -115,8 +119,8 @@ export default function AnnotationList({
         {
           label: "Delete note",
           action: () => {
-            if (contextData?.updateAnnotation) {
-              contextData.updateAnnotation({ id, comment: "" });
+            if (annotationActions?.updateAnnotation) {
+              void annotationActions.updateAnnotation({ id, comment: "" });
             } else {
               onUpdateComment?.(id, "");
             }
@@ -127,7 +131,7 @@ export default function AnnotationList({
         { label: "Cancel", action: () => setPrompt(null), variant: "neutral" },
       ],
     });
-  }, [contextData, onUpdateComment]);
+  }, [annotationActions, onUpdateComment]);
 
   const startCompactComment = useCallback((annotation: Annotation) => {
     setEditingCommentId(annotation.id);

@@ -1,7 +1,7 @@
 // Asset Proxy — thin imperative shell over core/frame/proxyCss.ts & shell/server/outboundFetch.ts.
 
-import { rewriteProxyCss } from "@/src/core/frame/proxyCss";
-import { sourcePathnameFromRoute } from "@/src/core/frame/urlRewrite";
+import { rewriteProxyCss } from "@/src/core/frame/rewrite-proxy-css";
+import { sourcePathnameFromRoute } from "@/src/core/frame/rewrite-urls";
 import { syncSessionFromRequest } from "@/src/server/auth";
 import { findConfirmedWebsite } from "@/src/server/d1";
 import {

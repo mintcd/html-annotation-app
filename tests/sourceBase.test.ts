@@ -5,7 +5,7 @@ import * as cheerio from 'cheerio';
 
 import { FRAME_SOURCE_BASE_META_NAME, htmlSourceBase, installFrameSourceBase, storedHtmlSourceBase } from '../src/core/frame/sourceBase.ts';
 import { resolveHref } from '../src/plugins/href-click/resolve.ts';
-import { toProxyAssetUrl } from '../src/core/frame/urlRewrite.ts';
+import { toProxyAssetUrl } from '../src/core/frame/rewrite-urls.ts';
 
 const sourcePage = 'https://plato.stanford.edu/entries/time';
 const sourceDirectory = `${sourcePage}/`;

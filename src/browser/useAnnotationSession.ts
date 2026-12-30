@@ -8,7 +8,8 @@ import {
   useState,
   type RefCallback,
 } from "react";
-import { useDatabase, useLiveQuery, useSyncStatus } from "../../lib/sync.ts";
+import { useDatabase, useLiveQuery } from "../../lib/sync.ts";
+import { useSyncTrigger } from "../sync/AuthSyncProvider.tsx";
 import {
   createInitialMatchBatchState,
   finalizeMatchBatch,
@@ -194,7 +195,7 @@ export function useAnnotationSession({
   initialTitle = "",
 }: AnnotationSessionOptions): AnnotationSessionResult {
   const db = useDatabase();
-  const { sync } = useSyncStatus();
+  const sync = useSyncTrigger();
   const livePageQuery = useLiveQuery((q) => q.from("Page").select().whereId(pageId));
 
   const [snapshot, setSnapshot] = useState<SessionSnapshot>(EMPTY_SNAPSHOT);

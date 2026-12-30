@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import commentEditorStyles from "./styles/CommentEditor.styles";
-import { useAnnotationContext } from "./Annotator.context";
+import { useAnnotationActions } from "./providers";
 import { Button } from "./design-system/button";
 import { Save, Times } from "./icons";
 
@@ -19,7 +19,7 @@ export default function CommentEditor({
   commentTextareaRef,
   setEditingCommentId,
 }: CommentEditorProps) {
-  const { updateAnnotation } = useAnnotationContext();
+  const { updateAnnotation } = useAnnotationActions();
   const [isFocused, setIsFocused] = useState(false);
 
   const cancelEditing = () => {

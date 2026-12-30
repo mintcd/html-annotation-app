@@ -7,7 +7,7 @@ import {
   transformFetchedFrameHtml,
   transformStoredFrameHtml,
 } from "@/src/core/frame/transformHtml";
-import { sourcePathnameFromRoute } from "@/src/core/frame/urlRewrite";
+import { sourcePathnameFromRoute } from "@/src/core/frame/rewrite-urls";
 import { injectFrameDarkModeStyles } from "@/src/plugins/dark-mode/proxy";
 import { syncSessionFromRequest } from "@/src/server/auth";
 import { findConfirmedSiteCookie, findConfirmedWebsite } from "@/src/server/d1";

@@ -1,11 +1,11 @@
 import * as cheerio from "cheerio";
-import { rewriteFrameUrls } from "./rewriteHtml.ts";
+import { rewriteFrameUrls } from "./rewrite-html.ts";
 import {
   htmlSourceBase,
   installFrameSourceBase,
   storedHtmlSourceBase,
 } from "./sourceBase.ts";
-import { resolveUrl } from "./urlRewrite.ts";
+import { resolveUrl } from "./rewrite-urls.ts";
 
 export type FrameHtmlTransform = ($: cheerio.CheerioAPI) => void;
 

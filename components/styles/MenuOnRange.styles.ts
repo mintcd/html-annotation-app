@@ -1,11 +1,13 @@
 import { useLayoutEffect, useState } from "react";
 import { useMobile, useElementWidth } from "../../src/hooks";
-import { useAnnotationContext } from "../Annotator.context";
 
-export default function useMenuOnRangeStyles(ref: React.RefObject<HTMLElement | null>, range: Range | null) {
+export default function useMenuOnRangeStyles(
+  ref: React.RefObject<HTMLElement | null>,
+  range: Range | null,
+  frame: HTMLIFrameElement | null,
+) {
   const { isMobile } = useMobile();
   const menuWidth = useElementWidth(ref, range);
-  const { session } = useAnnotationContext();
   const [position, setPosition] = useState({ top: 0, left: 0 });
 
   useLayoutEffect(() => {
@@ -14,8 +16,7 @@ export default function useMenuOnRangeStyles(ref: React.RefObject<HTMLElement | 
     const updatePosition = () => {
       try {
         const rect = range.getBoundingClientRect();
-        const iframeEl = session.frame;
-        const iframeRect = iframeEl?.getBoundingClientRect();
+        const iframeRect = frame?.getBoundingClientRect();
         const anchor = {
           top: rect.top + (iframeRect?.top ?? 0),
           bottom: rect.bottom + (iframeRect?.top ?? 0),
@@ -51,7 +52,7 @@ export default function useMenuOnRangeStyles(ref: React.RefObject<HTMLElement | 
       }
     };
 
-    const iframeWindow = session.frame?.contentWindow;
+    const iframeWindow = frame?.contentWindow;
     const visualViewport = window.visualViewport;
     updatePosition();
     iframeWindow?.addEventListener('scroll', updatePosition, { passive: true });
@@ -67,7 +68,7 @@ export default function useMenuOnRangeStyles(ref: React.RefObject<HTMLElement | 
       visualViewport?.removeEventListener('resize', updatePosition);
       visualViewport?.removeEventListener('scroll', updatePosition);
     };
-  }, [isMobile, menuWidth, range, session.frame]);
+  }, [frame, isMobile, menuWidth, range]);
 
   return {
     menuContainer: {

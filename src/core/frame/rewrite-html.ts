@@ -8,7 +8,7 @@ import {
   rewriteSrcset,
   shouldSkipUrlRewrite,
   toProxyAssetUrl,
-} from './urlRewrite.ts';
+} from './rewrite-urls.ts';
 
 type FrameUrlOptions = {
   site: string;

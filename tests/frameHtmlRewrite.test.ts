@@ -6,7 +6,7 @@ import * as cheerio from 'cheerio';
 import { FRAME_SOURCE_BASE_META_NAME } from '../src/core/frame/sourceBase.ts';
 import { resolveHref } from '../src/plugins/href-click/resolve.ts';
 import { sameDocumentFragment } from '../src/core/frame/fragments.ts';
-import { rewriteFrameUrls } from '../src/core/frame/rewriteHtml.ts';
+import { rewriteFrameUrls } from '../src/core/frame/rewrite-html.ts';
 import { toAnnotatorPath } from '../src/core/utils/url.ts';
 
 const appOrigin = 'https://annotation.mintcd.dev';

@@ -1,4 +1,4 @@
-import { toProxyAssetPathFromFrameRequest } from './urlRewrite.ts';
+import { toProxyAssetPathFromFrameRequest } from './rewrite-urls.ts';
 
 function isRoutePath(pathname: string, route: string): boolean {
   return pathname === route || pathname.startsWith(`${route}/`);

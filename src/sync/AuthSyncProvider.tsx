@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { defaultBrowserEngineRegistry } from "@mintcd/sync-engine/client";
-import { SyncProvider } from "../../lib/sync.ts";
+import { SyncProvider, useSyncStatus } from "../../lib/sync.ts";
 import {
   syncSessionForUserId,
   type SyncSession,
@@ -33,6 +33,34 @@ export type AuthSessionContextValue = {
 };
 
 const AuthSessionContext = createContext<AuthSessionContextValue | undefined>(undefined);
+const SyncTriggerContext = createContext<(() => Promise<unknown>) | null>(null);
+
+function SyncTriggerBridge({
+  onSyncChange,
+}: {
+  readonly onSyncChange: (sync: () => Promise<unknown>) => void;
+}) {
+  const { sync } = useSyncStatus();
+  useEffect(() => {
+    onSyncChange(sync);
+  }, [onSyncChange, sync]);
+  return null;
+}
+
+function SyncTriggerProvider({ children }: { readonly children: ReactNode }) {
+  const syncRef = useRef<() => Promise<unknown>>(async () => undefined);
+  const handleSyncChange = useCallback((nextSync: () => Promise<unknown>) => {
+    syncRef.current = nextSync;
+  }, []);
+  const triggerSync = useCallback(() => syncRef.current(), []);
+
+  return (
+    <SyncTriggerContext.Provider value={triggerSync}>
+      <SyncTriggerBridge onSyncChange={handleSyncChange} />
+      {children}
+    </SyncTriggerContext.Provider>
+  );
+}
 
 type ResolvedSession = {
   readonly session: SyncSession;
@@ -184,7 +212,7 @@ export function AuthSyncProvider({ children }: { readonly children: ReactNode })
     <AuthSessionContext.Provider value={value}>
       {sessionReady && resolved.session.authenticated ? (
         <SyncProvider scope={resolved.session.streamId} swUrl={false}>
-          {children}
+          <SyncTriggerProvider>{children}</SyncTriggerProvider>
         </SyncProvider>
       ) : (
         children
@@ -199,4 +227,16 @@ export function useAuthSession(): AuthSessionContextValue {
     throw new Error("useAuthSession() must be called inside <AuthSyncProvider>");
   }
   return ctx;
+}
+
+/**
+ * Returns a permanently stable `sync()` trigger without subscribing the caller
+ * to `useSyncStatus()` re-renders on `idle ↔ syncing` transitions.
+ */
+export function useSyncTrigger(): () => Promise<unknown> {
+  const trigger = useContext(SyncTriggerContext);
+  if (!trigger) {
+    throw new Error("useSyncTrigger() must be called inside an authenticated <AuthSyncProvider>");
+  }
+  return trigger;
 }

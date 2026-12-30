@@ -7,7 +7,7 @@ import {
   sourcePathnameFromRoute,
   toProxyAssetPathFromFrameRequest,
   toProxyAssetUrl,
-} from '../src/core/frame/urlRewrite.ts';
+} from '../src/core/frame/rewrite-urls.ts';
 
 const appOrigin = 'https://annotation.mintcd.dev';
 const site = 'alistair-cockburn-us';

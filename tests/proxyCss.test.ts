@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { rewriteProxyCss } from '../src/core/frame/proxyCss.ts';
+import { rewriteProxyCss } from '../src/core/frame/rewrite-proxy-css.ts';
 
 const site = 'example-com';
 const siteOrigin = 'https://example.com';

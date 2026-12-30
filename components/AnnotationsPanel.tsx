@@ -2,7 +2,16 @@
 
 import React, { useMemo, useRef, useState, useCallback, useEffect, RefObject, PointerEvent as ReactPointerEvent } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { useAnnotationContext } from "./Annotator.context";
+import { useSyncStatus } from "../lib/sync";
+import {
+  useAnnotationActions,
+  useAnnotationRecords,
+  useFrameSession,
+} from "./providers";
+import {
+  useOverlayActionsOptional,
+  useOverlayPanelOptional,
+} from "./overlay";
 import { useMobile, useHotkey, useClickOutside } from "../src/hooks";
 import AnnotationList from "./AnnotationList";
 import PageNoteEditor from "./PageNoteEditor";
@@ -31,11 +40,37 @@ type SidebarProps = {
   onOpenChange?: (open: boolean) => void;
 };
 
+function SyncStatusBadge() {
+  const { ready, status } = useSyncStatus();
+  const syncStatus = !ready || status.state === "syncing"
+    ? "syncing"
+    : status.state === "error" || status.state === "offline" || status.pendingCount > 0
+      ? "pending"
+      : "synced";
+
+  const syncLabel = syncStatus === 'syncing'
+    ? 'Syncing'
+    : syncStatus === 'synced'
+      ? 'Synced'
+      : 'Changes pending';
+  const syncTone = syncStatus === 'synced'
+    ? 'success'
+    : syncStatus === 'syncing'
+      ? 'blue'
+      : 'warning';
+
+  return <Badge tone={syncTone} size="small" dot>{syncLabel}</Badge>;
+}
+
 export default function AnnotationsPanel({
   open: controlledOpen,
   onOpenChange,
 }: SidebarProps) {
-  const { annotations, pageNote, updatePageNote, syncStatus, session, pageUrl, title } = useAnnotationContext();
+  const { annotations, pageNote } = useAnnotationRecords();
+  const { updatePageNote } = useAnnotationActions();
+  const { session, pageUrl, title } = useFrameSession();
+  const overlayPanel = useOverlayPanelOptional();
+  const overlayActions = useOverlayActionsOptional();
   const darkMode = useDarkMode()?.enabled ?? false;
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [sortOption, setSortOption] = useState<SortOption>('dom-order');
@@ -65,11 +100,19 @@ export default function AnnotationsPanel({
   // Mobile detection and viewport tracking
   const { isMobile, isIOS, viewportInfo } = useMobile();
   const [internalOpen, setInternalOpen] = useState(false);
-  const open = controlledOpen ?? internalOpen;
+  const open = controlledOpen
+    ?? (overlayPanel ? overlayPanel.type === "annotations" : internalOpen);
   const setPanelOpen = useCallback((nextOpen: boolean) => {
-    if (controlledOpen === undefined) setInternalOpen(nextOpen);
+    if (controlledOpen === undefined) {
+      if (overlayActions) {
+        if (nextOpen) overlayActions.openAnnotations();
+        else overlayActions.closePanel();
+      } else {
+        setInternalOpen(nextOpen);
+      }
+    }
     onOpenChange?.(nextOpen);
-  }, [controlledOpen, onOpenChange]);
+  }, [controlledOpen, onOpenChange, overlayActions]);
   const showToggleButton = !open;
 
   const pageIdentity = useMemo(() => {
@@ -126,13 +169,13 @@ export default function AnnotationsPanel({
   }, [open, session.frame, setPanelOpen]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || overlayActions) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setPanelOpen(false);
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, setPanelOpen]);
+  }, [open, overlayActions, setPanelOpen]);
 
   // Memoize sidebar positioning for mobile
   const sidebarMobileStyle = {
@@ -154,17 +197,6 @@ export default function AnnotationsPanel({
       setIsRefreshing(false);
     }
   }, [session]);
-
-  const syncLabel = syncStatus === 'syncing'
-    ? 'Syncing'
-    : syncStatus === 'synced'
-      ? 'Synced'
-      : 'Changes pending';
-  const syncTone = syncStatus === 'synced'
-    ? 'success'
-    : syncStatus === 'syncing'
-      ? 'blue'
-      : 'warning';
 
   return (
     <>
@@ -267,7 +299,7 @@ export default function AnnotationsPanel({
               </div>
 
               <div style={styles.toolbarActions}>
-                <Badge tone={syncTone} size="small" dot>{syncLabel}</Badge>
+                <SyncStatusBadge />
                 <DarkModeToggle />
                 <ReadingModeToggle />
                 <PasteHtmlButton />
