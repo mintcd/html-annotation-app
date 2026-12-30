@@ -4,17 +4,12 @@ export {
   createTextIndex,
   findBestContentNode,
   getRange,
-  highlightRange,
-  highlightRangesBatch,
   convertRangeToHtml,
-  removeHighlights,
   type TextIndex,
 } from "./dom.ts";
 
 export {
   highlightBoundingRect,
-  highlightEndPosition,
-  highlightStartPosition,
 } from "./highlight.ts";
 
 export {

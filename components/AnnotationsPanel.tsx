@@ -7,12 +7,10 @@ import { useMobile, useHotkey, useClickOutside } from "../src/hooks";
 import AnnotationList from "./AnnotationList";
 import PageNoteEditor from "./PageNoteEditor";
 import { BoxList, Dashboard, Sort, Refresh, Times } from "./icons";
-import {
-  DarkModeToggle,
-  PasteHtmlButton,
-  ReadingModeToggle,
-  useDarkMode,
-} from "../src/plugins";
+import { useDarkMode } from "../src/plugins";
+import { DarkModeToggle } from "./DarkModeToggle";
+import { PasteHtmlButton } from "./PasteHtmlButton";
+import { ReadingModeToggle } from "./ReadingModeToggle";
 import { Badge } from "./design-system/badge";
 import { IconButton } from "./design-system/icon-button";
 import Dropdown from "./Dropdown";
@@ -38,7 +36,7 @@ export default function AnnotationsPanel({
   onOpenChange,
 }: SidebarProps) {
   const { annotations, pageNote, updatePageNote, syncStatus, session, pageUrl, title } = useAnnotationContext();
-  const { enabled: darkMode } = useDarkMode();
+  const darkMode = useDarkMode()?.enabled ?? false;
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [sortOption, setSortOption] = useState<SortOption>('dom-order');
   const items = useMemo(() => {

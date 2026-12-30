@@ -1,12 +1,14 @@
 'use client';
 
 import { useState } from 'react';
+import { usePasteHtml } from '../src/plugins';
 import { PasteHtml } from './icons';
 import { Button } from './design-system/button';
+import { OverlayFocusScope } from './overlay';
 import promptBoxStyles from './styles/PromptBox.styles';
 import pasteHtmlStyles from './styles/PasteHTML.styles';
 
-type Props = {
+type ModalProps = {
   error?: string;
   siteId: string;
   /** path without leading slash, e.g. "article/10.1007/s11098-025-02457-y" */
@@ -17,7 +19,30 @@ type Props = {
   onClose: () => void;
 };
 
-export default function PasteHtmlDialog({ error, siteId, path, search, onSuccess, onClose }: Props) {
+export function PasteHtmlDialog() {
+  const state = usePasteHtml();
+  if (!state?.isOpen) return null;
+
+  return (
+    <OverlayFocusScope>
+      <PasteHtmlModal
+        error={state.dialogError ?? state.frameError}
+        siteId={state.frameStorage.siteId}
+        path={state.frameStorage.path}
+        search={state.frameStorage.search}
+        onSuccess={() => {
+          state.close();
+          void state.reloadFrame();
+        }}
+        onClose={state.close}
+      />
+    </OverlayFocusScope>
+  );
+}
+
+export default PasteHtmlDialog;
+
+function PasteHtmlModal({ error, siteId, path, search, onSuccess, onClose }: ModalProps) {
   const [html, setHtml] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');

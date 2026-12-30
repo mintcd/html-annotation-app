@@ -5,7 +5,7 @@ import {
   findTextAnchorRange,
   normalizeAnchorText,
   scoreBoundaryContext,
-} from '../src/core/annotation/model/index.ts';
+} from '../src/core/annotation/model.ts';
 import {
   createTextIndex,
   getRange,

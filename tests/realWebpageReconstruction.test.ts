@@ -8,7 +8,7 @@ import { JSDOM } from 'jsdom';
 import {
   findTextAnchorMatch,
   normalizeAnchorText,
-} from '../src/core/annotation/model/index.ts';
+} from '../src/core/annotation/model.ts';
 import { annotationFromRow } from '../src/core/domain/records.ts';
 import {
   applyAnnotationHighlights,

@@ -101,6 +101,20 @@ export default defineConfig([
     },
   },
   {
+    name: 'annotation/headless-plugins',
+    files: ['src/plugins/**/*.{ts,tsx,mts,cts}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            { group: ['@/components/*', '**/components/*'], message: 'src/plugins/ must stay headless and expose hooks for components/ to consume.' },
+          ],
+        },
+      ],
+    },
+  },
+  {
     name: 'annotation/typescript-overrides',
     rules: {
       '@typescript-eslint/no-unused-vars': 'off',

@@ -1,5 +1,6 @@
 export {
   defineFramePlugin,
+  type FrameDialogController,
   type FrameErrorKind,
   type FrameHostContext,
   type FrameHtmlTransform,
@@ -8,10 +9,7 @@ export {
 } from "./types.ts";
 
 export {
-  FramePluginDialogs,
-  FramePluginFeedback,
   FramePluginProvider,
-  FramePluginToolbarActions,
   useFrameHost,
   useFramePlugin,
   useHasFramePlugin,
@@ -19,42 +17,38 @@ export {
 } from "./FramePluginProvider.tsx";
 
 export {
-  DarkModeToggle,
   darkModePlugin,
   useDarkMode,
   type DarkModePluginState,
-} from "./dark-mode/index.tsx";
+} from "./dark-mode/index.ts";
 
 export {
-  ReadingModeToggle,
   readingModePlugin,
   useReadingMode,
   type ReadingModePluginState,
-} from "./reading-mode/index.tsx";
+} from "./reading-mode/index.ts";
 
 export {
-  HrefClickDialog,
+  HREF_CLICK_PLUGIN_ID,
   hrefClickPlugin,
   useHrefClick,
   type HrefClickPluginState,
-} from "./href-click/index.tsx";
+} from "./href-click/index.ts";
 
 export {
-  PasteHtmlButton,
-  PasteHtmlErrorToast,
-  PasteHtmlOverlayDialog,
+  PASTE_HTML_PLUGIN_ID,
   pasteHtmlPlugin,
   usePasteHtml,
   type PasteHtmlPluginState,
-} from "./paste-html/index.tsx";
+} from "./paste-html/index.ts";
 
 export { cookieCleanupPlugin } from "./cookie-cleanup/index.ts";
 
 import { cookieCleanupPlugin } from "./cookie-cleanup/index.ts";
-import { darkModePlugin } from "./dark-mode/index.tsx";
-import { hrefClickPlugin } from "./href-click/index.tsx";
-import { pasteHtmlPlugin } from "./paste-html/index.tsx";
-import { readingModePlugin } from "./reading-mode/index.tsx";
+import { darkModePlugin } from "./dark-mode/index.ts";
+import { hrefClickPlugin } from "./href-click/index.ts";
+import { pasteHtmlPlugin } from "./paste-html/index.ts";
+import { readingModePlugin } from "./reading-mode/index.ts";
 import type { FramePlugin } from "./types.ts";
 
 export const DEFAULT_FRAME_PLUGINS: readonly FramePlugin<unknown>[] = [

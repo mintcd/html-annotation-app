@@ -4,9 +4,8 @@ import { useMemo } from "react";
 import { useAnnotationSession } from "../src/browser/useAnnotationSession";
 import {
   DEFAULT_FRAME_PLUGINS,
-  FramePluginDialogs,
-  FramePluginFeedback,
   FramePluginProvider,
+  type FrameDialogController,
   type FrameHostContext,
   type FramePlugin,
 } from "../src/plugins";
@@ -25,7 +24,10 @@ import {
 import AnnotationsPanel from "./AnnotationsPanel";
 import SelectionToolbar from "./SelectionToolbar";
 import FocusedAnnotationToolbar from "./FocusedAnnotationToolbar";
+import { HrefClickDialog } from "./HrefClickDialog";
 import Loader from "./Loader";
+import { PasteHtmlDialog } from "./PasteHtmlDialog";
+import { PasteHtmlErrorToast } from "./PasteHtmlErrorToast";
 
 export type AnnotatorProps = {
   pageId: string;
@@ -82,6 +84,16 @@ function AnnotatorWorkspace(props: AnnotatorProps) {
     openOriginal,
   } = session;
 
+  const dialog = useMemo<FrameDialogController>(
+    () => ({
+      activePluginId: overlay.dialog.type === "plugin" ? overlay.dialog.pluginId : null,
+      payload: overlay.dialog.type === "plugin" ? overlay.dialog.payload : undefined,
+      open: overlay.openPluginDialog,
+      close: overlay.closeDialog,
+    }),
+    [overlay.closeDialog, overlay.dialog, overlay.openPluginDialog],
+  );
+
   const frameHost = useMemo<FrameHostContext>(
     () => ({
       frame,
@@ -96,6 +108,7 @@ function AnnotatorWorkspace(props: AnnotatorProps) {
         path: frameStoragePath,
         search: frameStorageSearch,
       },
+      dialog,
       reloadFrame,
       openInAnnotator,
       openOriginal,
@@ -111,6 +124,7 @@ function AnnotatorWorkspace(props: AnnotatorProps) {
       frameSiteId,
       frameStoragePath,
       frameStorageSearch,
+      dialog,
       reloadFrame,
       openInAnnotator,
       openOriginal,
@@ -156,11 +170,12 @@ function AnnotatorWorkspace(props: AnnotatorProps) {
 
             <FeedbackLayer>
               {!ready && <Loader />}
-              <FramePluginFeedback />
+              <PasteHtmlErrorToast />
             </FeedbackLayer>
 
             <DialogLayer>
-              <FramePluginDialogs />
+              <HrefClickDialog />
+              <PasteHtmlDialog />
             </DialogLayer>
           </OverlayRoot>
         </AnnotationContext>

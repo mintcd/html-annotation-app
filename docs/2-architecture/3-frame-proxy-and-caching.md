@@ -44,12 +44,12 @@ All document and URL correctness logic lives in pure `src/core/frame/` modules, 
 
 ## Frame plugins (`src/plugins/`)
 
-Optional frame behaviors are decoupled from `src/core/frame/` and `src/browser/useAnnotationSession.ts` via [FramePluginProvider](../../src/plugins/FramePluginProvider.tsx):
+Optional frame behaviors are decoupled from `src/core/frame/` and `src/browser/useAnnotationSession.ts` via [FramePluginProvider](../../src/plugins/FramePluginProvider.tsx). Each plugin in `src/plugins/` is headless and exposes a React hook consumed by UI components in `components/`:
 
-- **Dark mode ([src/plugins/dark-mode/](../../src/plugins/dark-mode/index.tsx)):** Server `htmlTransforms` pre-injection (`injectFrameDarkModeStyles`), client DOM class toggle (`applyFrameDarkMode`), `localStorage` preference, `useDarkMode()`, and drop-anywhere `<DarkModeToggle />`.
-- **Reading mode ([src/plugins/reading-mode/](../../src/plugins/reading-mode/index.tsx)):** Focused content isolation (`applyReadingMode` + `findBestContentNode`), `localStorage` preference, `useReadingMode()`, and drop-anywhere `<ReadingModeToggle />`.
-- The [`href-click` plugin](../../src/plugins/href-click/index.tsx) resolves unmodified primary clicks on links and image map areas against the source page. It scrolls to local fragments and opens `<HrefClickDialog />` for other web destinations. The browser handles modified clicks.
-- **Paste HTML recovery UI ([src/plugins/paste-html/](../../src/plugins/paste-html/index.tsx)):** Drop-anywhere `<PasteHtmlButton />`, `<PasteHtmlErrorToast />` (`<FramePluginFeedback />`), and `<PasteHtmlOverlayDialog />` (`<FramePluginDialogs />`), backed by the server R2 frame source (`POST /api/webpages` + `src/core/frame/pastedHtml.ts`).
+- **Dark mode ([src/plugins/dark-mode/](../../src/plugins/dark-mode/index.ts)):** Server `htmlTransforms` pre-injection (`injectFrameDarkModeStyles`), client DOM class toggle (`applyFrameDarkMode`), `localStorage` preference, and `useDarkMode()`, consumed by [`<DarkModeToggle />`](../../components/DarkModeToggle.tsx).
+- **Reading mode ([src/plugins/reading-mode/](../../src/plugins/reading-mode/index.ts)):** Focused content isolation (`applyReadingMode` + `findBestContentNode`), `localStorage` preference, and `useReadingMode()`, consumed by [`<ReadingModeToggle />`](../../components/ReadingModeToggle.tsx).
+- **Href click ([src/plugins/href-click/](../../src/plugins/href-click/index.ts)):** Resolves unmodified primary clicks on links and image map areas against the source page, scrolls to local fragments, and exposes `useHrefClick()` for [`<HrefClickDialog />`](../../components/HrefClickDialog.tsx). The browser handles modified clicks.
+- **Paste HTML recovery ([src/plugins/paste-html/](../../src/plugins/paste-html/index.ts)):** Exposes `usePasteHtml()` for [`<PasteHtmlButton />`](../../components/PasteHtmlButton.tsx), [`<PasteHtmlErrorToast />`](../../components/PasteHtmlErrorToast.tsx), and [`<PasteHtmlDialog />`](../../components/PasteHtmlDialog.tsx), backed by the server R2 frame source (`POST /api/webpages` + `src/core/frame/pastedHtml.ts`).
 - **Cookie-banner cleanup ([src/plugins/cookie-cleanup/](../../src/plugins/cookie-cleanup/index.ts)):** Headless `MutationObserver` cleanup of consent overlays.
 
 ## Pasted HTML fallback (`SR311`–`SR313`)

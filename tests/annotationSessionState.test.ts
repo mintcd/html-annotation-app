@@ -9,7 +9,7 @@ import {
   handleRelevantMutation,
   recordRetryAttempt,
   startMatchBatch,
-} from "../src/core/annotation/sessionState.ts";
+} from "../src/core/annotation/session.ts";
 
 test("finalizes immediately when all annotations match on initial attempt", () => {
   const init = createInitialMatchBatchState();

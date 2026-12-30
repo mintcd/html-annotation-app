@@ -1,8 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { IconButton } from "@/components/design-system/icon-button";
-import { DarkMode, LightMode } from "@/components/icons";
 import { useFramePlugin } from "../FramePluginProvider.tsx";
 import { defineFramePlugin, type FrameHostContext } from "../types.ts";
 import { applyFrameDarkMode } from "./dom.ts";
@@ -78,42 +76,13 @@ function useDarkModePlugin(host: FrameHostContext): DarkModePluginState {
   );
 }
 
-export function DarkModeToggle() {
-  const state = useFramePlugin(darkModePlugin);
-  if (!state) return null;
-
-  return (
-    <IconButton
-      label={state.enabled ? "Turn off dark mode" : "Turn on dark mode"}
-      title={state.enabled ? "Turn off dark mode" : "Turn on dark mode"}
-      size="small"
-      tone={state.enabled ? "primary" : "neutral"}
-      aria-pressed={state.enabled}
-      disabled={!state.available}
-      onClick={state.toggle}
-    >
-      {state.enabled ? <LightMode size={13} /> : <DarkMode size={13} />}
-    </IconButton>
-  );
-}
-
 export const darkModePlugin = defineFramePlugin<DarkModePluginState>({
   id: "dark-mode",
   usePlugin: useDarkModePlugin,
-  ToolbarAction: DarkModeToggle,
 });
 
-const NOOP = () => undefined;
-
-export function useDarkMode(): DarkModePluginState {
-  return (
-    useFramePlugin(darkModePlugin) ?? {
-      enabled: false,
-      available: false,
-      setEnabled: NOOP,
-      toggle: NOOP,
-    }
-  );
+export function useDarkMode(): DarkModePluginState | undefined {
+  return useFramePlugin(darkModePlugin);
 }
 
 export { applyFrameDarkMode } from "./dom.ts";

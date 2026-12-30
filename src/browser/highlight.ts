@@ -1,3 +1,12 @@
+import { createTextIndex, getRange, collectLeafWrapTargets } from "./dom.ts";
+
+export type HighlightBatchItem = {
+  readonly range: Range;
+  readonly color: string;
+  readonly id: string;
+};
+
+
 function findFirstTextNode(element: Element | null, doc: Document): Text | null {
   if (!element) return null;
   const walker = doc.createTreeWalker(element, NodeFilter.SHOW_TEXT, null);
@@ -16,43 +25,18 @@ function findLastTextNode(element: Element | null, doc: Document): Text | null {
   return last;
 }
 
-export function highlightStartPosition(id: string, doc: Document = document): DOMRect | null {
-  const spans = doc.querySelectorAll<HTMLSpanElement>(`span.highlighted-text[data-highlight-id="${id}"]`);
-  if (spans.length === 0) return null;
+function wrapSingleNode(node: Node, color: string, id: string): void {
+  const parent = node.parentNode;
+  if (!parent) return;
 
-  const firstSpan = spans[0];
+  const wrapper = (node.ownerDocument || document).createElement('span');
+  wrapper.className = 'highlighted-text';
+  wrapper.dataset.highlightId = id;
+  wrapper.style.backgroundColor = color;
+  wrapper.style.setProperty('--highlight-color', color);
 
-  // Get position of the first character
-  const startRange = doc.createRange();
-  const startTextNode = findFirstTextNode(firstSpan, doc);
-  if (startTextNode && startTextNode.nodeValue && startTextNode.nodeValue.length > 0) {
-    startRange.setStart(startTextNode, 0);
-    startRange.setEnd(startTextNode, 1);
-  } else if (firstSpan) {
-    startRange.selectNodeContents(firstSpan);
-  }
-  const rect = startRange.getBoundingClientRect();
-  return rect
-}
-
-export function highlightEndPosition(id: string, doc: Document = document): DOMRect | null {
-  const spans = doc.querySelectorAll<HTMLSpanElement>(`span.highlighted-text[data-highlight-id="${id}"]`);
-  if (spans.length === 0) return null;
-
-  const lastSpan = spans[spans.length - 1];
-
-  // Get position of the last character
-  const endRange = doc.createRange();
-  const endTextNode = findLastTextNode(lastSpan, doc);
-  if (endTextNode && endTextNode.nodeValue && endTextNode.nodeValue.length > 0) {
-    const textLength = endTextNode.nodeValue.length;
-    endRange.setStart(endTextNode, Math.max(0, textLength - 1));
-    endRange.setEnd(endTextNode, textLength);
-  } else if (lastSpan) {
-    endRange.selectNodeContents(lastSpan);
-  }
-  const rect = endRange.getBoundingClientRect();
-  return rect
+  parent.insertBefore(wrapper, node);
+  wrapper.appendChild(node);
 }
 
 export function highlightBoundingRect(id: string, doc: Document): DOMRect {
@@ -70,8 +54,6 @@ export function highlightBoundingRect(id: string, doc: Document): DOMRect {
   // Construct a DOMRect-like object
   return { left, top, right, bottom, width: right - left, height: bottom - top } as DOMRect;
 }
-
-import { createTextIndex, getRange, highlightRangesBatch } from "./dom.ts";
 
 export type AnnotationHighlightFailure = {
   readonly annotation: Annotation;
@@ -194,4 +176,116 @@ export function applyAnnotationHighlights(
     failed,
     anchorRepairs,
   };
+}
+
+
+/**
+ * Wrap multiple ranges safely in one batch, even when ranges overlap, nest,
+ * or share identical boundaries.
+ *
+ * Pre-collects all target leaf text slices and atomic math containers BEFORE
+ * any DOM mutation, splits each affected `Text` node once at all combined cut
+ * points, and wraps the resulting immutable atomic nodes directly. This avoids
+ * WHATWG DOM live-range boundary ejection during `appendChild()`.
+ */
+export function highlightRangesBatch(items: readonly HighlightBatchItem[]): void {
+  if (items.length === 0) return;
+
+  const perItemTargets = items.map((item) => ({
+    item,
+    targets: collectLeafWrapTargets(item.range),
+  }));
+
+  // Gather every cut point across the entire batch for each affected Text node.
+  const cutsByTextNode = new Map<Text, Set<number>>();
+  for (const { targets } of perItemTargets) {
+    for (const target of targets) {
+      if (target.kind !== 'text') continue;
+      let cuts = cutsByTextNode.get(target.node);
+      if (!cuts) {
+        cuts = new Set<number>([0, target.node.length]);
+        cutsByTextNode.set(target.node, cuts);
+      }
+      cuts.add(target.startOffset);
+      cuts.add(target.endOffset);
+    }
+  }
+
+  // Split each affected Text node once right-to-left into disjoint atomic pieces.
+  type TextPiece = { start: number; end: number; node: Text };
+  const piecesByOriginalText = new Map<Text, TextPiece[]>();
+
+  for (const [textNode, cutSet] of cutsByTextNode) {
+    const cuts = Array.from(cutSet)
+      .filter((offset) => offset >= 0 && offset <= textNode.length)
+      .sort((a, b) => a - b);
+
+    const pieces = new Array<TextPiece>(Math.max(0, cuts.length - 1));
+    const remainder = textNode;
+    for (let i = cuts.length - 2; i >= 0; i--) {
+      const start = cuts[i];
+      const end = cuts[i + 1];
+      if (start > 0) {
+        const right = remainder.splitText(start);
+        pieces[i] = { start, end, node: right };
+      } else {
+        pieces[i] = { start, end, node: remainder };
+      }
+    }
+    piecesByOriginalText.set(textNode, pieces);
+  }
+
+  // Wrap every annotation's exact atomic pieces directly.
+  for (const { item, targets } of perItemTargets) {
+    for (const target of targets) {
+      if (target.kind === 'element') {
+        wrapSingleNode(target.node, item.color, item.id);
+        continue;
+      }
+
+      const pieces = piecesByOriginalText.get(target.node);
+      if (!pieces) continue;
+      for (const piece of pieces) {
+        if (piece.end <= target.startOffset) continue;
+        if (piece.start >= target.endOffset) break;
+        if ((piece.node.nodeValue ?? '').trim().length === 0) continue;
+        wrapSingleNode(piece.node, item.color, item.id);
+      }
+    }
+  }
+}
+
+export function highlightRange(range: Range, color: string = '#ffff00', id?: string): string {
+  const highlightId = id || Date.now().toString();
+  highlightRangesBatch([{ range, color, id: highlightId }]);
+  return highlightId;
+}
+
+export function removeHighlights(container: HTMLElement, id: string): void {
+  const escaped = container.ownerDocument?.defaultView?.CSS?.escape
+    ? container.ownerDocument.defaultView.CSS.escape(id)
+    : id.replace(/["\\]/g, '\\$&');
+  const spans = container.querySelectorAll<HTMLSpanElement>(
+    `span.highlighted-text[data-highlight-id="${escaped}"]`,
+  );
+
+  const affectedParents = new Set<Node>();
+
+  spans.forEach((span) => {
+    const parent = span.parentNode;
+    if (!parent) return;
+
+    affectedParents.add(parent);
+
+    // Unwrap span → put back its contents (text nodes or elements)
+    while (span.firstChild) {
+      parent.insertBefore(span.firstChild, span);
+    }
+    parent.removeChild(span);
+  });
+
+  // Repeated resize/delete cycles otherwise leave a growing number of
+  // adjacent text nodes. Normalizing once per affected parent keeps later
+  // range lookup and caret movement inexpensive.
+  affectedParents.forEach((parent) => parent.normalize());
 }

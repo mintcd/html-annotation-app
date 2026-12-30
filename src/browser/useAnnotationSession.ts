@@ -16,15 +16,11 @@ import {
   recordRetryAttempt,
   startMatchBatch,
   type MatchBatchCommand,
-} from "../core/annotation/sessionState.ts";
-import {
-  shouldAdoptPreparedPageTitle,
-  storedPageTitle,
-} from "../core/annotation/session/title.ts";
+} from "../core/annotation/session.ts";
 import { pageFromRow } from "../core/domain/records.ts";
 import { normalizeUrl, toAnnotatorPath } from "../core/utils/url.ts";
 import type { FrameErrorKind } from "../plugins/types.ts";
-import { highlightBoundingRect, removeHighlights } from "./index.ts";
+import { highlightBoundingRect, removeHighlights } from "./highlight.ts";
 import {
   applyAnnotationHighlights,
   type AnnotationAnchorRepair,
@@ -102,6 +98,22 @@ const ANNOTATOR_OWNED_SELECTOR = [
   "span.highlighted-text[data-highlight-id]",
 ].join(",");
 const NON_CONTENT_SELECTOR = "script, style, noscript, template";
+
+export function storedPageTitle(value: string | null | undefined): string {
+  return value?.trim() ?? '';
+}
+
+export function shouldAdoptPreparedPageTitle(
+  storedTitle: string | null | undefined,
+  preparedTitle: string,
+): boolean {
+  const prepared = preparedTitle.trim();
+  if (!prepared) return false;
+
+  const stored = storedPageTitle(storedTitle);
+  return !stored || stored === prepared;
+}
+
 
 function elementForNode(node: Node): Element | null {
   return node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
