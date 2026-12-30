@@ -20,6 +20,7 @@ import {
   validateHighlightColorInput,
   websiteFromRow,
   type AnnotationPatchInput,
+  type HighlightColorInput,
 } from "../core/domain/records.ts";
 import type { PageDeletePlan } from "../core/domain/library.ts";
 
@@ -252,53 +253,72 @@ export async function deletePageNote(
 
 export async function upsertHighlightColor(
   db: AppDatabase,
-  input: HighlightColor,
-  previousColor?: string,
+  input: HighlightColorInput,
 ): Promise<HighlightColor> {
   const validated = validateHighlightColorInput(input);
   if (!validated.ok) throw new Error(validated.error);
 
-  const existing = (await db.from("HighlightColor").select().whereId(validated.color).exec()).rows[0];
-  if (previousColor && previousColor !== validated.color) {
-    const result = await db.transaction((tx) => {
-      if (existing) {
-        tx.from("HighlightColor").update({ semantics: validated.semantics }).whereId(validated.color);
-      } else {
-        tx.from("HighlightColor").insert(validated.color, { semantics: validated.semantics });
+  const values = {
+    hex_code: validated.hex_code,
+    semantics: validated.semantics,
+  };
+
+  if (input.id) {
+    const existing = (await db.from("HighlightColor").select().whereId(input.id).exec()).rows[0];
+    if (existing) {
+      const duplicate = (
+        await db.from("HighlightColor").select().where("hex_code", "=", values.hex_code).limit(1).exec()
+      ).rows[0];
+      if (duplicate && duplicate.id !== existing.id) {
+        throw new Error("That color already exists.");
       }
-      tx.from("HighlightColor").delete().whereId(previousColor);
-    });
-    assertWriteOk(result, "replace highlight color");
-  } else if (existing) {
-    const result = await db
-      .from("HighlightColor")
-      .update({ semantics: validated.semantics })
-      .whereId(validated.color)
-      .exec();
-    assertWriteOk(result, "update highlight color");
-  } else {
-    const result = await db
-      .from("HighlightColor")
-      .insert(validated.color, { semantics: validated.semantics })
-      .exec();
-    assertWriteOk(result, "insert highlight color");
+
+      const patch: Partial<typeof values> = {};
+      if (existing.values.hex_code !== values.hex_code) patch.hex_code = values.hex_code;
+      if (existing.values.semantics !== values.semantics) patch.semantics = values.semantics;
+      if (Object.keys(patch).length > 0) {
+        const result = await db
+          .from("HighlightColor")
+          .update(patch)
+          .whereId(existing.id)
+          .exec();
+        assertWriteOk(result, "update highlight color");
+      }
+      return highlightColorFromRow({ id: existing.id, values });
+    }
   }
 
-  return highlightColorFromRow({ id: validated.color, values: { semantics: validated.semantics } });
+  const existingByHex = (
+    await db.from("HighlightColor").select().where("hex_code", "=", values.hex_code).limit(1).exec()
+  ).rows[0];
+  if (existingByHex) {
+    throw new Error("That color already exists.");
+  }
+
+  const id = input.id ?? crypto.randomUUID();
+  const result = await db
+    .from("HighlightColor")
+    .insert(id, values)
+    .exec();
+  assertWriteOk(result, "insert highlight color");
+  return highlightColorFromRow({ id, values });
 }
 
 export async function deleteHighlightColor(
   db: AppDatabase,
-  color: string,
+  id: string,
 ): Promise<void> {
-  const result = await db.from("HighlightColor").delete().whereId(color).exec();
+  const result = await db.from("HighlightColor").delete().whereId(id).exec();
   assertWriteOk(result, "delete highlight color");
 }
 
 export async function seedDefaultHighlightColors(db: AppDatabase): Promise<void> {
   const result = await db.transaction((tx) => {
     for (const item of INITIAL_HIGHLIGHT_COLORS) {
-      tx.from("HighlightColor").insert(item.color, { semantics: item.semantics });
+      tx.from("HighlightColor").insert(item.id, {
+        hex_code: item.color,
+        semantics: item.semantics,
+      });
     }
   });
   // Ignore conflict if another device already seeded defaults concurrently.

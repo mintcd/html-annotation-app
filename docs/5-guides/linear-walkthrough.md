@@ -54,7 +54,7 @@ Open [sync.config.ts](../../sync.config.ts). It declares six entities with total
 - `Page`: `{ website: 'Website', url, title, createdAt, updatedAt }`
 - `Annotation`: `{ page: 'Page', exact, prefix, suffix, html, color, comment, createdAt, updatedAt }`
 - `PageNote`: `{ page: 'Page', content, format, createdAt, updatedAt }`
-- `HighlightColor`: `{ semantics }` (keyed by normalized `#rrggbb`)
+- `HighlightColor`: `{ hex_code, semantics }` (keyed by UUID)
 - `SiteCookie`: `{ website: 'Website', cookie, updatedAt }`
 
 Configuration sets `framework: 'vinext'`, `binding: 'DB'`, `endpoint: '/api/sync'`, `dbName: 'html-annotation'`, `replica: 'partial'`, and `snapshotPageSize: 50`.

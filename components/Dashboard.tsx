@@ -24,6 +24,7 @@ import {
   pageNoteFromRow,
   selectLatestPageNote,
   websiteFromRow,
+  type HighlightColorInput,
 } from "../src/core/domain/records";
 import {
   buildPageDeletePlan,
@@ -506,21 +507,21 @@ function AuthenticatedDashboard() {
     });
   }
 
-  async function saveHighlightColor(input: HighlightColor, previousColor?: string) {
+  async function saveHighlightColor(input: HighlightColorInput) {
     const color = normalizeHexColor(input.color);
     const semantics = input.semantics.trim();
     if (!color) throw new Error("Enter a valid hex color.");
     if (!semantics) throw new Error("Enter color semantics.");
 
-    await upsertHighlightColor(db, { color, semantics }, previousColor);
+    await upsertHighlightColor(db, { id: input.id, color, semantics });
     await syncStatusHook.sync();
   }
 
-  async function deleteHighlightColor(color: string) {
+  async function deleteHighlightColor(id: string) {
     if (highlightColors.data.length <= 1) {
       throw new Error("Keep at least one highlight color.");
     }
-    await deleteHighlightColorRecord(db, color);
+    await deleteHighlightColorRecord(db, id);
     await syncStatusHook.sync();
   }
 

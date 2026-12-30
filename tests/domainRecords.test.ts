@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  INITIAL_HIGHLIGHT_COLORS,
   annotationFromRow,
   buildAnnotationPatch,
   buildAnnotationValues,
+  highlightColorFromRow,
+  highlightColorIdForHex,
   normalizeHexColor,
   selectLatestPageNote,
   siteIdForOrigin,
@@ -15,12 +18,32 @@ import {
   filterLibraryPages,
 } from "../src/core/domain/library.ts";
 
-test("normalizes 3- and 6-digit hex colors and rejects invalid values", () => {
+test("normalizes 3- and 6-digit hex colors, validates inputs, and hydrates UUID highlight colors", () => {
   assert.equal(normalizeHexColor("#ABC"), "#aabbcc");
   assert.equal(normalizeHexColor(" 90EE90 "), "#90ee90");
   assert.equal(normalizeHexColor("not-a-color"), null);
-  assert.equal(validateHighlightColorInput({ color: "#abc", semantics: "  Note  " }).ok, true);
+  assert.deepEqual(validateHighlightColorInput({ color: "#abc", semantics: "  Note  " }), {
+    ok: true,
+    hex_code: "#aabbcc",
+    semantics: "Note",
+  });
   assert.equal(validateHighlightColorInput({ color: "#abc", semantics: "   " }).ok, false);
+
+  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  for (const preset of INITIAL_HIGHLIGHT_COLORS) {
+    assert.match(preset.id, uuidPattern);
+    assert.equal(preset.id, highlightColorIdForHex(preset.color));
+  }
+
+  const hydrated = highlightColorFromRow({
+    id: "11111111-2222-4333-8444-555555555555",
+    values: { hex_code: "#ABC", semantics: "  Idea  " },
+  });
+  assert.deepEqual(hydrated, {
+    id: "11111111-2222-4333-8444-555555555555",
+    color: "#aabbcc",
+    semantics: "Idea",
+  });
 });
 
 test("derives deterministic route-safe website slugs from origin", () => {

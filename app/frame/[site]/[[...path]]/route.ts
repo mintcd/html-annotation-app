@@ -1,4 +1,4 @@
-// Framed Page Proxy — thin imperative shell over pure core/frame/transformHtml.ts.
+// Framed Page Proxy - thin imperative shell over pure core/frame/transformHtml.ts.
 
 import { stripFrameCacheScopeFromSearch } from "@/src/core/frame/cacheScope";
 import { scopedWebpageStorageKey } from "@/src/core/frame/pastedHtml";

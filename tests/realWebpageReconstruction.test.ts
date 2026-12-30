@@ -15,7 +15,7 @@ import {
   createTextAnchor,
   createTextIndex,
   findBestContentNode,
-  removeHighlights,
+  removeHighlight,
 } from '../src/browser/index.ts';
 
 const FIXTURE_PATH = resolve('tests/fixtures/sep-computational-complexity.html.gz');
@@ -594,8 +594,8 @@ test('SEP real page: dense 31-formula paragraph round-trips cleanly without wrap
       `Wrapped ${wrappedScripts.length} <script type="math/tex"> nodes inside highlight spans!`,
     );
 
-    removeHighlights(env.root, 'ann-dense-math');
-    assert.equal(createTextIndex(denseP).text, beforeText, 'removeHighlights must preserve exact indexed text');
+    removeHighlight(env.root, 'ann-dense-math');
+    assert.equal(createTextIndex(denseP).text, beforeText, 'removeHighlight must preserve exact indexed text');
   } finally {
     env.cleanup();
   }
@@ -694,7 +694,7 @@ test('SEP real page: batch overlapping and nested highlights across paragraphs a
     }
 
     // Remove one overlapping highlight and verify remaining highlights stay intact.
-    removeHighlights(env.root, 'ov-b');
+    removeHighlight(env.root, 'ov-b');
     assert.equal(highlightedTextForId(env.root, 'ov-a'), normalizeAnchorText(anchors[0].position.exact));
     assert.equal(highlightedTextForId(env.root, 'ov-c'), normalizeAnchorText(anchors[2].position.exact));
   } finally {

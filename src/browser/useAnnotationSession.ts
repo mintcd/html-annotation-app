@@ -20,7 +20,7 @@ import {
 import { pageFromRow } from "../core/domain/records.ts";
 import { normalizeUrl, toAnnotatorPath } from "../core/utils/url.ts";
 import type { FrameErrorKind } from "../plugins/types.ts";
-import { highlightBoundingRect, removeHighlights } from "./highlight.ts";
+import { highlightBoundingRect, removeHighlight as removeHighlightRooted } from "./highlight.ts";
 import {
   applyAnnotationHighlights,
   type AnnotationAnchorRepair,
@@ -648,7 +648,7 @@ export function useAnnotationSession({
 
   const removeHighlight = useCallback(
     (id: string) => {
-      if (activeRoot) removeHighlights(activeRoot, id);
+      if (activeRoot) removeHighlightRooted(activeRoot, id);
     },
     [activeRoot],
   );

@@ -108,7 +108,7 @@ export default function ColorPicker({
               return (
                 <button
                   ref={(element) => { colorButtonRefs.current[index] = element; }}
-                  key={color.color}
+                  key={color.id}
                   type="button"
                   role="radio"
                   aria-checked={isSelected}

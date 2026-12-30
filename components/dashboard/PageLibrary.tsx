@@ -18,7 +18,7 @@ import {
   FiX,
 } from "react-icons/fi";
 import { normalizeUrl } from "../../src/core/utils/url";
-import { normalizeHexColor } from "../../src/core/domain/records";
+import { normalizeHexColor, type HighlightColorInput } from "../../src/core/domain/records";
 import type { AnnotationPage } from "./types";
 import { formatUpdatedAt, getPageLocation, groupPagesBySite } from "./utils";
 import { useClickOutside } from "@/src/hooks";
@@ -64,8 +64,8 @@ type PageLibraryProps = {
   onEnterUrlChange: (value: string) => void;
   onSearchQueryChange: (value: string) => void;
   onSignOut: () => void;
-  onSaveHighlightColor: (input: HighlightColor, previousColor?: string) => Promise<void>;
-  onDeleteHighlightColor: (color: string) => Promise<void>;
+  onSaveHighlightColor: (input: HighlightColorInput) => Promise<void>;
+  onDeleteHighlightColor: (id: string) => Promise<void>;
   onSelectPage: (normalizedUrl: string) => void;
 };
 
@@ -335,25 +335,25 @@ const DashboardSettingsWindow = forwardRef<HTMLDivElement, DashboardSettingsWind
   }, ref) {
     const [draftColor, setDraftColor] = useState(DEFAULT_DRAFT_COLOR);
     const [draftSemantics, setDraftSemantics] = useState('');
-    const [editingColor, setEditingColor] = useState<string | null>(null);
-    const [busyColor, setBusyColor] = useState<string | null>(null);
+    const [editingId, setEditingId] = useState<string | null>(null);
+    const [busyId, setBusyId] = useState<string | null>(null);
     const [formError, setFormError] = useState<string | null>(null);
     const normalizedDraftColor = normalizeHexColor(draftColor);
     const previewColor = normalizedDraftColor ?? DEFAULT_DRAFT_COLOR;
-    const isEditing = editingColor !== null;
-    const deleteDisabled = highlightColors.length <= 1 || busyColor !== null;
+    const isEditing = editingId !== null;
+    const deleteDisabled = highlightColors.length <= 1 || busyId !== null;
 
     function resetDraft() {
       setDraftColor(DEFAULT_DRAFT_COLOR);
       setDraftSemantics('');
-      setEditingColor(null);
+      setEditingId(null);
       setFormError(null);
     }
 
     function editColor(color: HighlightColor) {
       setDraftColor(color.color);
       setDraftSemantics(color.semantics);
-      setEditingColor(color.color);
+      setEditingId(color.id);
       setFormError(null);
     }
 
@@ -372,37 +372,37 @@ const DashboardSettingsWindow = forwardRef<HTMLDivElement, DashboardSettingsWind
       }
       if (
         highlightColors.some((item) =>
-          item.color === color && item.color !== editingColor,
+          item.color === color && item.id !== editingId,
         )
       ) {
         setFormError('That color already exists.');
         return;
       }
 
-      setBusyColor(editingColor ?? color);
+      setBusyId(editingId ?? color);
       setFormError(null);
       try {
-        await onSaveHighlightColor({ color, semantics }, editingColor ?? undefined);
+        await onSaveHighlightColor({ id: editingId ?? undefined, color, semantics });
         resetDraft();
       } catch (error) {
         setFormError(error instanceof Error ? error.message : 'Unable to save color.');
       } finally {
-        setBusyColor(null);
+        setBusyId(null);
       }
     }
 
-    async function deleteColor(color: string) {
+    async function deleteColor(id: string) {
       if (deleteDisabled) return;
 
-      setBusyColor(color);
+      setBusyId(id);
       setFormError(null);
       try {
-        await onDeleteHighlightColor(color);
-        if (editingColor === color) resetDraft();
+        await onDeleteHighlightColor(id);
+        if (editingId === id) resetDraft();
       } catch (error) {
         setFormError(error instanceof Error ? error.message : 'Unable to delete color.');
       } finally {
-        setBusyColor(null);
+        setBusyId(null);
       }
     }
 
@@ -474,7 +474,7 @@ const DashboardSettingsWindow = forwardRef<HTMLDivElement, DashboardSettingsWind
                 <p className="dashboard-settings-muted">No colors saved.</p>
               ) : (
                 highlightColors.map((color) => (
-                  <div key={color.color} className="dashboard-settings-color-row">
+                  <div key={color.id} className="dashboard-settings-color-row">
                     <span
                       className="dashboard-settings-color-swatch"
                       style={{ backgroundColor: color.color }}
@@ -488,7 +488,7 @@ const DashboardSettingsWindow = forwardRef<HTMLDivElement, DashboardSettingsWind
                       type="button"
                       className="dashboard-icon-button dashboard-settings-row-action"
                       onClick={() => editColor(color)}
-                      disabled={busyColor !== null}
+                      disabled={busyId !== null}
                       aria-label={`Edit ${color.semantics}`}
                       title="Edit"
                     >
@@ -497,7 +497,7 @@ const DashboardSettingsWindow = forwardRef<HTMLDivElement, DashboardSettingsWind
                     <button
                       type="button"
                       className="dashboard-icon-button dashboard-settings-row-action"
-                      onClick={() => void deleteColor(color.color)}
+                      onClick={() => void deleteColor(color.id)}
                       disabled={deleteDisabled}
                       aria-label={`Delete ${color.semantics}`}
                       title={highlightColors.length <= 1 ? 'Keep at least one color' : 'Delete'}
@@ -577,7 +577,7 @@ const DashboardSettingsWindow = forwardRef<HTMLDivElement, DashboardSettingsWind
                     type="button"
                     className="dashboard-button dashboard-button-secondary"
                     onClick={resetDraft}
-                    disabled={busyColor !== null}
+                    disabled={busyId !== null}
                   >
                     <FiX aria-hidden="true" />
                     Cancel
@@ -586,10 +586,10 @@ const DashboardSettingsWindow = forwardRef<HTMLDivElement, DashboardSettingsWind
                 <button
                   type="submit"
                   className="dashboard-button dashboard-button-primary"
-                  disabled={busyColor !== null}
+                  disabled={busyId !== null}
                 >
                   {isEditing ? <FiCheck aria-hidden="true" /> : <FiPlus aria-hidden="true" />}
-                  {busyColor !== null ? 'Saving' : isEditing ? 'Save color' : 'Add color'}
+                  {busyId !== null ? 'Saving' : isEditing ? 'Save color' : 'Add color'}
                 </button>
               </div>
             </form>

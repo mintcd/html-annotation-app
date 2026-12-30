@@ -4,10 +4,10 @@ const CONTROL_CHARACTER_PATTERN = /[\u0000-\u001F\u007F]/;
 const ROOT_PATH_SEGMENT = '__root__';
 const EMPTY_SEARCH_SEGMENT = 'query-none';
 
-export class WebpageStorageKeyError extends Error {}
+export class WebpageStorageKeyError extends Error { }
 
-export type WebpageStoragePathInput = string | readonly string[] | null | undefined;
-export type WebpageStorageSearchInput = string | null | undefined;
+type WebpageStoragePathInput = string | readonly string[] | null | undefined;
+type WebpageStorageSearchInput = string | null | undefined;
 
 export function validateWebpageSiteId(site: string): string {
   const siteId = site.trim();
@@ -44,7 +44,7 @@ export function normalizeWebpageStoragePath(path: WebpageStoragePathInput): stri
   return segments.join('/');
 }
 
-export function validateWebpageStorageOwnerId(ownerId: string): string {
+function validateWebpageStorageOwnerId(ownerId: string): string {
   const normalized = ownerId.trim().toLowerCase();
   if (!STORAGE_OWNER_PATTERN.test(normalized)) {
     throw new WebpageStorageKeyError('Invalid storage owner id.');
@@ -66,11 +66,19 @@ export function normalizeWebpageStorageSearch(search: WebpageStorageSearchInput)
   return normalized ? `?${normalized}` : '';
 }
 
-export function webpageStorageKey(site: string, path: WebpageStoragePathInput): string {
-  const siteId = validateWebpageSiteId(site);
-  const storagePath = normalizeWebpageStoragePath(path);
-  return storagePath ? `${siteId}/${storagePath}` : siteId;
+function stableStorageId(value: string): string {
+  let left = 0x811c9dc5;
+  let right = 0x9e3779b9;
+
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    left = Math.imul(left ^ code, 0x01000193);
+    right = Math.imul(right ^ code, 0x85ebca6b);
+  }
+
+  return `${(left >>> 0).toString(16).padStart(8, '0')}${(right >>> 0).toString(16).padStart(8, '0')}`;
 }
+
 
 export function scopedWebpageStorageKey(
   ownerId: string,
@@ -90,15 +98,3 @@ export function scopedWebpageStorageKey(
   return `users/${owner}/webpages/${siteId}/${pagePath}/${searchSegment}`;
 }
 
-function stableStorageId(value: string): string {
-  let left = 0x811c9dc5;
-  let right = 0x9e3779b9;
-
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
-    left = Math.imul(left ^ code, 0x01000193);
-    right = Math.imul(right ^ code, 0x85ebca6b);
-  }
-
-  return `${(left >>> 0).toString(16).padStart(8, '0')}${(right >>> 0).toString(16).padStart(8, '0')}`;
-}

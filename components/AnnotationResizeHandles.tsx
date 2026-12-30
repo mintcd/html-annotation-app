@@ -14,7 +14,7 @@ import {
   getRange,
   highlightRange,
   convertRangeToHtml,
-  removeHighlights,
+  removeHighlight,
 } from '../src/browser';
 
 type Boundary = 'start' | 'end';
@@ -403,7 +403,7 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
       return getHighlightRange(root.ownerDocument, annotationId);
     }
 
-    removeHighlights(root, annotationId);
+    removeHighlight(root, annotationId);
 
     let html: string;
     let updatedRange: Range | null;
@@ -418,7 +418,7 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
     } catch (error) {
       // The new anchor was created from this same document, but restore the old
       // visual highlight if a dynamic page mutation made reconstruction fail.
-      removeHighlights(root, annotationId);
+      removeHighlight(root, annotationId);
       if (previousPosition) {
         try {
           const rollback = getRange(root, previousPosition).range;
@@ -467,7 +467,7 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
           : null;
         if (!sameAnchor(latestPosition, savedPosition)) return;
 
-        removeHighlights(latestRoot, annotationId);
+        removeHighlight(latestRoot, annotationId);
         const restored = getRange(latestRoot, previousPosition).range;
         const latestAnnotation = annotationsRef.current.find(({ id }) => id === annotationId);
         highlightRange(restored, latestAnnotation?.color ?? annotation.color, annotationId);

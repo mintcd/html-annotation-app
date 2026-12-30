@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS "app_HighlightColor" (
   "scope" TEXT NOT NULL,
   "id" TEXT NOT NULL,
   "_rev" INTEGER NOT NULL CHECK ("_rev" >= 1 AND "_rev" <= 9007199254740991),
+  "hex_code" TEXT NOT NULL,
   "semantics" TEXT NOT NULL,
   PRIMARY KEY ("scope", "id")
 );

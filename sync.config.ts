@@ -34,6 +34,7 @@ export const schema = defineSchema({
     updatedAt: Type.String,
   },
   HighlightColor: {
+    hex_code: Type.String,
     semantics: Type.String,
   },
   SiteCookie: {

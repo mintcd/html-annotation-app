@@ -27,6 +27,7 @@ type PageNote = {
 };
 
 type HighlightColor = {
+  id: string;
   color: string;
   semantics: string;
 };

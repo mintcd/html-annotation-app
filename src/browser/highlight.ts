@@ -261,7 +261,7 @@ export function highlightRange(range: Range, color: string = '#ffff00', id?: str
   return highlightId;
 }
 
-export function removeHighlights(container: HTMLElement, id: string): void {
+export function removeHighlight(container: HTMLElement, id: string): void {
   const escaped = container.ownerDocument?.defaultView?.CSS?.escape
     ? container.ownerDocument.defaultView.CSS.escape(id)
     : id.replace(/["\\]/g, '\\$&');

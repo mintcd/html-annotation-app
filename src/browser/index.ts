@@ -10,6 +10,8 @@ export {
 
 export {
   highlightBoundingRect,
+  highlightRange,
+  removeHighlight,
 } from "./highlight.ts";
 
 export {

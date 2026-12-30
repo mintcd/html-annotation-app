@@ -48,7 +48,7 @@ export function renderV3SeedSql(plan) {
 
     for (const row of scopePlan.highlightColors) {
       lines.push(
-        `INSERT OR REPLACE INTO "app_HighlightColor" ("scope", "id", "_rev", "semantics") VALUES (${scope}, ${sqlString(row.id)}, 1, ${sqlString(row.values.semantics)});`,
+        `INSERT OR REPLACE INTO "app_HighlightColor" ("scope", "id", "_rev", "hex_code", "semantics") VALUES (${scope}, ${sqlString(row.id)}, 1, ${sqlString(row.values.hex_code)}, ${sqlString(row.values.semantics)});`,
       );
     }
 

@@ -3,10 +3,10 @@ import { normalizeUrl } from "../utils/url.ts";
 export const PAGE_NOTE_FORMAT = "plain_text";
 export const FALLBACK_HIGHLIGHT_COLOR = "#87ceeb";
 export const INITIAL_HIGHLIGHT_COLORS: readonly HighlightColor[] = [
-  { color: "#87ceeb", semantics: "Reference" },
-  { color: "#90ee90", semantics: "Confirmed" },
-  { color: "#ff6b6b", semantics: "Concern" },
-  { color: "#d3d3d3", semantics: "Follow-up" },
+  { id: "00000000-0000-4000-8000-00000087ceeb", color: "#87ceeb", semantics: "Reference" },
+  { id: "00000000-0000-4000-8000-00000090ee90", color: "#90ee90", semantics: "Confirmed" },
+  { id: "00000000-0000-4000-8000-000000ff6b6b", color: "#ff6b6b", semantics: "Concern" },
+  { id: "00000000-0000-4000-8000-000000d3d3d3", color: "#d3d3d3", semantics: "Follow-up" },
 ];
 
 export type WebsiteValues = {
@@ -45,6 +45,13 @@ export type PageNoteValues = {
 };
 
 export type HighlightColorValues = {
+  readonly hex_code: string;
+  readonly semantics: string;
+};
+
+export type HighlightColorInput = {
+  readonly id?: string;
+  readonly color: string;
   readonly semantics: string;
 };
 
@@ -98,16 +105,22 @@ export function normalizeHexColor(value: string): string | null {
   return null;
 }
 
+export function highlightColorIdForHex(hexCode: string): string {
+  const normalized = normalizeHexColor(hexCode);
+  if (!normalized) throw new Error(`Invalid hex color: ${hexCode}`);
+  return `00000000-0000-4000-8000-000000${normalized.slice(1)}`;
+}
+
 export function validateHighlightColorInput(
-  input: HighlightColor,
+  input: HighlightColorInput,
 ):
-  | { readonly ok: true; readonly color: string; readonly semantics: string }
+  | { readonly ok: true; readonly hex_code: string; readonly semantics: string }
   | { readonly ok: false; readonly error: string } {
-  const color = normalizeHexColor(input.color);
-  if (!color) return { ok: false, error: "Enter a valid hex color." };
+  const hex_code = normalizeHexColor(input.color);
+  if (!hex_code) return { ok: false, error: "Enter a valid hex color." };
   const semantics = input.semantics.trim();
   if (!semantics) return { ok: false, error: "Enter color semantics." };
-  return { ok: true, color, semantics };
+  return { ok: true, hex_code, semantics };
 }
 
 export function siteIdForOrigin(origin: string, fallbackId?: string): string {
@@ -193,9 +206,21 @@ export function pageNoteFromRow(row: EntityRowLike<PageNoteValues>): PageNote {
 export function highlightColorFromRow(
   row: EntityRowLike<HighlightColorValues>,
 ): HighlightColor {
-  const color = normalizeHexColor(row.id) ?? FALLBACK_HIGHLIGHT_COLOR;
+  const rawHex = typeof row.values.hex_code === "string" && row.values.hex_code
+    ? row.values.hex_code
+    : row.id;
+  const color = normalizeHexColor(rawHex) ?? FALLBACK_HIGHLIGHT_COLOR;
   const semantics = row.values.semantics.trim();
-  return { color, semantics: semantics || color };
+  return { id: row.id, color, semantics: semantics || color };
+}
+
+export function buildHighlightColorValues(input: {
+  readonly color: string;
+  readonly semantics: string;
+}): HighlightColorValues {
+  const hex_code = normalizeHexColor(input.color) ?? FALLBACK_HIGHLIGHT_COLOR;
+  const semantics = input.semantics.trim();
+  return { hex_code, semantics: semantics || hex_code };
 }
 
 export function buildWebsiteValues(input: {

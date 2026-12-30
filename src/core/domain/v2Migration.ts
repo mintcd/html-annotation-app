@@ -2,6 +2,7 @@ import { normalizeUrl } from "../utils/url.ts";
 import {
   FALLBACK_HIGHLIGHT_COLOR,
   PAGE_NOTE_FORMAT,
+  highlightColorIdForHex,
   normalizeHexColor,
   originForUrl,
   siteIdForOrigin,
@@ -271,6 +272,7 @@ export function planV2ToV3Migration(
         continue;
       }
       highlightColorsMap.set(color, {
+        hex_code: color,
         semantics: row.semantics.trim() || color,
       });
     }
@@ -307,7 +309,7 @@ export function planV2ToV3Migration(
       pageNotes: pageNotes.sort((a, b) => a.id.localeCompare(b.id)),
       highlightColors: [...highlightColorsMap.entries()]
         .sort(([a], [b]) => a.localeCompare(b))
-        .map(([id, values]) => ({ id, values })),
+        .map(([color, values]) => ({ id: highlightColorIdForHex(color), values })),
       siteCookies: siteCookies.sort((a, b) => a.id.localeCompare(b.id)),
     });
   }
