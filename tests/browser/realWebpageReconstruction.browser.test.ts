@@ -8,12 +8,13 @@
  * `Range`, `TreeWalker`, `getComputedStyle`, and `getBoundingClientRect`.
  */
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { after, before, describe, test } from 'node:test';
 import * as esbuild from 'esbuild';
-import { chromium, type Browser, type Page } from 'playwright-core';
+import type { Browser, Page } from 'playwright-core';
+import { launchBrowser } from './launchBrowser.ts';
 import type { AnnotationHighlightResult, TextIndex } from '../../src/browser/index.ts';
 import type { AnnotationValues, EntityRowLike } from '../../src/core/domain/records.ts';
 
@@ -34,51 +35,6 @@ type WindowWithAnno = Window & { __ANNO__: InPageAnnoApi };
 
 const FIXTURE_PATH = resolve('tests/fixtures/sep-computational-complexity.html.gz');
 const FULL_SEP_HTML = gunzipSync(readFileSync(FIXTURE_PATH)).toString('utf8');
-
-function findCachedChromium(): string | undefined {
-  if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH) {
-    return process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
-  }
-  const roots = [
-    process.env.PLAYWRIGHT_BROWSERS_PATH,
-    process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'ms-playwright'),
-    process.env.HOME && join(process.env.HOME, '.cache', 'ms-playwright'),
-  ].filter((value): value is string => Boolean(value));
-
-  for (const root of roots) {
-    if (!existsSync(root)) continue;
-    for (const entry of readdirSync(root).sort().reverse()) {
-      if (!entry.startsWith('chromium')) continue;
-      for (const rel of [
-        join('chrome-win', 'chrome.exe'),
-        join('chrome-win64', 'chrome.exe'),
-        join('chrome-headless-shell-win64', 'chrome-headless-shell.exe'),
-        join('chrome-linux', 'chrome'),
-        join('chrome-linux', 'headless_shell'),
-      ]) {
-        const candidate = join(root, entry, rel);
-        if (existsSync(candidate)) return candidate;
-      }
-    }
-  }
-  return undefined;
-}
-
-async function launchBrowser(): Promise<Browser> {
-  const args = ['--disable-logging'];
-  const executablePath = findCachedChromium();
-  if (executablePath) {
-    return chromium.launch({ headless: true, executablePath, args });
-  }
-  for (const channel of ['msedge', 'chrome'] as const) {
-    try {
-      return await chromium.launch({ headless: true, channel, args });
-    } catch {
-      // Try next channel
-    }
-  }
-  return chromium.launch({ headless: true, args });
-}
 
 async function buildBundle(): Promise<string> {
   const result = await esbuild.build({

@@ -1,6 +1,6 @@
 export const MATCH_RETRY_DEBOUNCE_MS = 150;
 export const MATCH_IDLE_FINALIZE_MS = 1_500;
-export const MATCH_MAX_WINDOW_MS = 10_000;
+export const MATCH_HARD_TIMEOUT_MS = 10_000;
 
 export type MatchBatchState = {
   readonly generation: number;
@@ -75,7 +75,7 @@ export function startMatchBatch(
     },
     commands: [
       { type: "scheduleIdleFinalize", delayMs: MATCH_IDLE_FINALIZE_MS },
-      { type: "scheduleMaxFinalize", delayMs: MATCH_MAX_WINDOW_MS },
+      { type: "scheduleMaxFinalize", delayMs: MATCH_HARD_TIMEOUT_MS },
     ],
   };
 }
@@ -91,7 +91,7 @@ export function handleRelevantMutation(
     return { state, commands: [] };
   }
 
-  const remainingMs = MATCH_MAX_WINDOW_MS - (now - state.startedAt);
+  const remainingMs = MATCH_HARD_TIMEOUT_MS - (now - state.startedAt);
   if (remainingMs <= 0) {
     return finalizeMatchBatch(state);
   }
@@ -136,7 +136,7 @@ export function recordRetryAttempt(
     };
   }
 
-  const remainingMs = MATCH_MAX_WINDOW_MS - (input.now - state.startedAt);
+  const remainingMs = MATCH_HARD_TIMEOUT_MS - (input.now - state.startedAt);
   if (remainingMs <= 0) {
     return finalizeMatchBatch(nextState);
   }

@@ -1,7 +1,6 @@
 import {
   navigateToFrameFragment,
   pushFrameFragment,
-  scrollToFrameFragment,
 } from "../../browser/fragments.ts";
 import {
   htmlAliasFragment,
@@ -76,10 +75,7 @@ export function startHrefClickInterceptor(
 
     // A filename match alone is ambiguous. Verify the destination in this frame.
     const fragment = htmlAliasFragment(href, sourcePageUrl);
-    if (fragment && scrollToFrameFragment(doc, fragment)) {
-      pushFrameFragment(appWindow, fragment);
-      return;
-    }
+    if (fragment && pushFrameFragment(doc, fragment, appWindow, { requireTarget: true })) return;
     promptHref(href);
   };
 

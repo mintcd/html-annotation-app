@@ -35,7 +35,7 @@ import {
   framePathFromUrl,
   navigateToFrameFragment,
   prepareFrameDocument,
-  scrollToFrameFragment,
+  startFrameHistory,
 } from "./frameRuntime.ts";
 import {
   ensurePage,
@@ -229,12 +229,7 @@ export function useAnnotationSession({
 
   useEffect(() => {
     if (!activeDocument) return;
-    const scrollToCurrentFragment = () => {
-      scrollToFrameFragment(activeDocument, window.location.hash);
-    };
-    scrollToCurrentFragment();
-    window.addEventListener("hashchange", scrollToCurrentFragment);
-    return () => window.removeEventListener("hashchange", scrollToCurrentFragment);
+    return startFrameHistory(activeDocument, window);
   }, [activeDocument]);
 
   const disposeAnnotationMatching = useCallback(() => {
@@ -326,8 +321,6 @@ export function useAnnotationSession({
         prepared.cleanup();
         return;
       }
-
-      scrollToFrameFragment(prepared.document, window.location.hash);
 
       const preparedTitle = prepared.title.trim();
       const page = await ensurePage(db, pageUrl, titleRef.current || preparedTitle);

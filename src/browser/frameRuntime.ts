@@ -2,6 +2,7 @@ export {
   navigateToFrameFragment,
   sameDocumentFragment,
   scrollToFrameFragment,
+  startFrameHistory,
 } from "./fragments.ts";
 
 export type PreparedFrameDocument = {

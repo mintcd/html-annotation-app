@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   MATCH_IDLE_FINALIZE_MS,
-  MATCH_MAX_WINDOW_MS,
+  MATCH_HARD_TIMEOUT_MS,
   MATCH_RETRY_DEBOUNCE_MS,
   createInitialMatchBatchState,
   finalizeMatchBatch,
@@ -35,7 +35,7 @@ test("schedules idle and max timers, debounces mutations, and finalizes remainin
   assert.deepEqual(step.state.pendingIds, ["a2"]);
   assert.deepEqual(step.commands, [
     { type: "scheduleIdleFinalize", delayMs: MATCH_IDLE_FINALIZE_MS },
-    { type: "scheduleMaxFinalize", delayMs: MATCH_MAX_WINDOW_MS },
+    { type: "scheduleMaxFinalize", delayMs: MATCH_HARD_TIMEOUT_MS },
   ]);
 
   const mutated = handleRelevantMutation(step.state, 1500);
@@ -62,7 +62,7 @@ test("schedules idle and max timers, debounces mutations, and finalizes remainin
   assert.deepEqual(resolved.commands, [{ type: "finalize", unmatchedIds: [] }]);
 
   // Exceeding hard 10s cap finalizes with remaining unmatched IDs
-  const expired = handleRelevantMutation(step.state, 1000 + MATCH_MAX_WINDOW_MS + 1);
+  const expired = handleRelevantMutation(step.state, 1000 + MATCH_HARD_TIMEOUT_MS + 1);
   assert.equal(expired.state.status, "finalized");
   assert.deepEqual(expired.commands, [{ type: "finalize", unmatchedIds: ["a2"] }]);
 
