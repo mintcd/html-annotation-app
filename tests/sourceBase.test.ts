@@ -4,7 +4,7 @@ import test from 'node:test';
 import * as cheerio from 'cheerio';
 
 import { FRAME_SOURCE_BASE_META_NAME, htmlSourceBase, installFrameSourceBase, storedHtmlSourceBase } from '../src/core/frame/sourceBase.ts';
-import { resolveExternalLinkHref } from '../src/plugins/external-links/resolve.ts';
+import { resolveHref } from '../src/plugins/href-click/resolve.ts';
 import { toProxyAssetUrl } from '../src/core/frame/urlRewrite.ts';
 
 const sourcePage = 'https://plato.stanford.edu/entries/time';
@@ -42,7 +42,7 @@ test('keeps an external source base when the iframe document base uses the proxy
 
   const sourceBaseUrl = $(`meta[name="${FRAME_SOURCE_BASE_META_NAME}"]`).attr('content');
   assert.equal(
-    resolveExternalLinkHref('./#Fata', {
+    resolveHref('./#Fata', {
       appOrigin,
       sourcePageUrl: sourcePage,
       sourceBaseUrl,

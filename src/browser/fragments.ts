@@ -25,6 +25,15 @@ export function scrollToFrameFragment(doc: Document, fragment: string): boolean 
   return true;
 }
 
+export function pushFrameFragment(
+  appWindow: Pick<Window, "location" | "history">,
+  fragment: string,
+): void {
+  const appUrl = new URL(appWindow.location.href);
+  appUrl.hash = fragment;
+  appWindow.history.pushState(null, "", `${appUrl.pathname}${appUrl.search}${appUrl.hash}`);
+}
+
 export function navigateToFrameFragment(
   doc: Document,
   targetUrl: string,
@@ -34,9 +43,7 @@ export function navigateToFrameFragment(
   const fragment = sameDocumentFragment(targetUrl, currentPageUrl);
   if (!fragment) return false;
 
-  const appUrl = new URL(appWindow.location.href);
-  appUrl.hash = fragment;
-  appWindow.history.pushState(null, "", `${appUrl.pathname}${appUrl.search}${appUrl.hash}`);
+  pushFrameFragment(appWindow, fragment);
   scrollToFrameFragment(doc, fragment);
   return true;
 }

@@ -33,11 +33,11 @@ export {
 } from "./reading-mode/index.tsx";
 
 export {
-  ExternalLinkDialog,
-  externalLinksPlugin,
-  useExternalLinks,
-  type ExternalLinksPluginState,
-} from "./external-links/index.tsx";
+  HrefClickDialog,
+  hrefClickPlugin,
+  useHrefClick,
+  type HrefClickPluginState,
+} from "./href-click/index.tsx";
 
 export {
   PasteHtmlButton,
@@ -52,7 +52,7 @@ export { cookieCleanupPlugin } from "./cookie-cleanup/index.ts";
 
 import { cookieCleanupPlugin } from "./cookie-cleanup/index.ts";
 import { darkModePlugin } from "./dark-mode/index.tsx";
-import { externalLinksPlugin } from "./external-links/index.tsx";
+import { hrefClickPlugin } from "./href-click/index.tsx";
 import { pasteHtmlPlugin } from "./paste-html/index.tsx";
 import { readingModePlugin } from "./reading-mode/index.tsx";
 import type { FramePlugin } from "./types.ts";
@@ -60,7 +60,7 @@ import type { FramePlugin } from "./types.ts";
 export const DEFAULT_FRAME_PLUGINS: readonly FramePlugin<unknown>[] = [
   darkModePlugin,
   readingModePlugin,
-  externalLinksPlugin,
+  hrefClickPlugin,
   pasteHtmlPlugin,
   cookieCleanupPlugin,
 ];

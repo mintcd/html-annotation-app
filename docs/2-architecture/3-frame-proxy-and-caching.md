@@ -48,7 +48,7 @@ Optional frame behaviors are decoupled from `src/core/frame/` and `src/browser/u
 
 - **Dark mode ([src/plugins/dark-mode/](../../src/plugins/dark-mode/index.tsx)):** Server `htmlTransforms` pre-injection (`injectFrameDarkModeStyles`), client DOM class toggle (`applyFrameDarkMode`), `localStorage` preference, `useDarkMode()`, and drop-anywhere `<DarkModeToggle />`.
 - **Reading mode ([src/plugins/reading-mode/](../../src/plugins/reading-mode/index.tsx)):** Focused content isolation (`applyReadingMode` + `findBestContentNode`), `localStorage` preference, `useReadingMode()`, and drop-anywhere `<ReadingModeToggle />`.
-- **External link interception ([src/plugins/external-links/](../../src/plugins/external-links/index.tsx)):** Pure `resolveExternalLinkHref()`, iframe `click` interceptor, and `<ExternalLinkDialog />` rendered via `<FramePluginDialogs />`.
+- The [`href-click` plugin](../../src/plugins/href-click/index.tsx) resolves unmodified primary clicks on links and image map areas against the source page. It scrolls to local fragments and opens `<HrefClickDialog />` for other web destinations. The browser handles modified clicks.
 - **Paste HTML recovery UI ([src/plugins/paste-html/](../../src/plugins/paste-html/index.tsx)):** Drop-anywhere `<PasteHtmlButton />`, `<PasteHtmlErrorToast />` (`<FramePluginFeedback />`), and `<PasteHtmlOverlayDialog />` (`<FramePluginDialogs />`), backed by the server R2 frame source (`POST /api/webpages` + `src/core/frame/pastedHtml.ts`).
 - **Cookie-banner cleanup ([src/plugins/cookie-cleanup/](../../src/plugins/cookie-cleanup/index.ts)):** Headless `MutationObserver` cleanup of consent overlays.
 
@@ -66,7 +66,8 @@ and stores trimmed HTML in `WEBPAGES_BUCKET`. When present on `/frame/{site}/...
 
 - **Pure cache keys ([core/frame/cacheKey.ts](../../core/frame/cacheKey.ts)):** `normalizeFrameUrl()` strips `#fragment` while preserving queries (including `__annotation_cache_scope`), and `frameCacheName()` hashes into `annotation-frame-v2-{stableFrameId}`.
 - **Browser cache client & Service Worker ([shell/dom/frameCacheClient.ts](../../shell/dom/frameCacheClient.ts) & [public/sw.js](../../public/sw.js)):** Normal reads are cache-first (excluding `Range`, `206`, `Vary: *`, and `X-Annotation-Frame-Error: 1`). `refreshFrameBundle()` fetches with `X-Annotation-Frame-Refresh: 1` and `cache: 'reload'`, rejects bad responses before replacing the cache, opens a 60-second network-first asset refresh window, and reloads the iframe. `deleteFrameBundle()` removes only the selected frame cache and refresh marker.
-- **Same-document fragments ([core/frame/fragments.ts](../../core/frame/fragments.ts) & [shell/dom/fragments.ts](../../shell/dom/fragments.ts)):** Pure `sameDocumentFragment()` detects matching origin, query, and path (ignoring trailing slashes), and `navigateToFrameFragment()` updates the parent hash and scrolls in place without creating another page.
+- [`sameDocumentFragment()`](../../src/core/frame/fragments.ts) matches the origin, query, and path, ignoring trailing slashes. [`navigateToFrameFragment()`](../../src/browser/fragments.ts) updates the parent hash and scrolls the iframe in place.
+- Some generated books served at `/book/` link to `book.html#chapter`. The [href-click handler](../../src/plugins/href-click/dom.ts) also checks for `/book/book.html` and `/book.html` (including `.htm`) on the same origin with the same query. It only updates the parent hash if it finds the target by ID or name in the current frame. Otherwise it prompts with the resolved URL.
 
 ## Security and isolation boundaries
 

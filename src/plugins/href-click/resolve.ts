@@ -2,7 +2,7 @@ import { FRAME_SOURCE_BASE_META_NAME } from '../../core/frame/sourceBase.ts';
 
 export { FRAME_SOURCE_BASE_META_NAME } from '../../core/frame/sourceBase.ts';
 
-export type ExternalLinkResolutionOptions = {
+export type HrefResolutionOptions = {
   appOrigin: string;
   sourcePageUrl?: string;
   sourceBaseUrl?: string;
@@ -25,7 +25,7 @@ function linkResolutionBase({
   sourceBaseUrl,
   documentBaseUrl,
   documentUrl,
-}: ExternalLinkResolutionOptions): string | undefined {
+}: HrefResolutionOptions): string | undefined {
   const sourceBaseOrigin = originOf(sourceBaseUrl);
   if (sourceBaseUrl && sourceBaseOrigin && sourceBaseOrigin !== appOrigin) {
     return sourceBaseUrl;
@@ -38,7 +38,7 @@ function linkResolutionBase({
   return sourcePageUrl || documentBaseUrl || documentUrl;
 }
 
-function sourceUrlFromProxy(link: URL, options: ExternalLinkResolutionOptions): string | null {
+function sourceUrlFromProxy(link: URL, options: HrefResolutionOptions): string | null {
   if (!options.sourcePageUrl || !options.documentUrl) return null;
 
   const documentUrl = new URL(options.documentUrl);
@@ -55,9 +55,9 @@ function sourceUrlFromProxy(link: URL, options: ExternalLinkResolutionOptions): 
   return `${origin}${path}${link.search}${fragment}`;
 }
 
-export function resolveExternalLinkHref(
+export function resolveHref(
   rawHref: string | null | undefined,
-  options: ExternalLinkResolutionOptions,
+  options: HrefResolutionOptions,
 ): string | null {
   const href = rawHref?.trim();
   if (!href) return null;
@@ -79,4 +79,19 @@ export function resolveExternalLinkHref(
 
 export function sourceBaseMetaSelector(): string {
   return `meta[name="${FRAME_SOURCE_BASE_META_NAME}"]`;
+}
+
+// Generated books served at /book/ may link to book.html#chapter. The
+// annotator can also have a slashless /book base for a saved copy.
+export function htmlAliasFragment(href: string, sourcePageUrl: string): string | null {
+  const target = new URL(href);
+  if (!target.hash || !/\.html?$/i.test(target.pathname)) return null;
+
+  const page = new URL(sourcePageUrl);
+  if (target.origin !== page.origin || target.search !== page.search) return null;
+
+  const path = page.pathname.replace(/\/+$/, '');
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  const stem = target.pathname.replace(/\.html?$/i, '');
+  return name && (stem === path || stem === `${path}/${name}`) ? target.hash : null;
 }

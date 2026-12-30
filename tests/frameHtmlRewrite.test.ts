@@ -4,7 +4,7 @@ import test from 'node:test';
 import * as cheerio from 'cheerio';
 
 import { FRAME_SOURCE_BASE_META_NAME } from '../src/core/frame/sourceBase.ts';
-import { resolveExternalLinkHref } from '../src/plugins/external-links/resolve.ts';
+import { resolveHref } from '../src/plugins/href-click/resolve.ts';
 import { sameDocumentFragment } from '../src/core/frame/fragments.ts';
 import { rewriteFrameUrls } from '../src/core/frame/rewriteHtml.ts';
 import { toAnnotatorPath } from '../src/core/utils/url.ts';
@@ -82,7 +82,7 @@ test('keeps links and form actions source-absolute including the original Stanfo
   assert.equal($('a').attr('href'), target);
   assert.equal($('area').attr('href'), `${siteOrigin}/entries/time/#Fata`);
   assert.equal($('form').attr('action'), `${sourceUrl}?search=analog`);
-  assert.equal(resolveExternalLinkHref($('a').attr('href'), {
+  assert.equal(resolveHref($('a').attr('href'), {
     appOrigin,
     sourcePageUrl: sourceUrl,
     sourceBaseUrl: $(`meta[name="${FRAME_SOURCE_BASE_META_NAME}"]`).attr('content'),

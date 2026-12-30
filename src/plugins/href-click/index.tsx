@@ -5,14 +5,13 @@ import ActionDialog from "@/components/ActionDialog";
 import { useAnnotatorOverlayOptional } from "@/components/AnnotatorOverlay.context";
 import { OverlayFocusScope } from "@/components/overlay";
 import annotationStyles from "@/components/styles/Annotator.styles";
-import { navigateToFrameFragment } from "../../browser/fragments.ts";
 import { useFrameHost, useFramePlugin } from "../FramePluginProvider.tsx";
 import { defineFramePlugin, type FrameHostContext } from "../types.ts";
-import { startExternalLinkInterceptor } from "./dom.ts";
+import { startHrefClickInterceptor } from "./dom.ts";
 
-export const EXTERNAL_LINKS_PLUGIN_ID = "external-links";
+export const HREF_CLICK_PLUGIN_ID = "href-click";
 
-export type ExternalLinksPluginState = {
+export type HrefClickPluginState = {
   readonly pendingHref: string | null;
   readonly promptHref: (href: string) => void;
   readonly close: () => void;
@@ -28,19 +27,19 @@ function hrefFromPayload(payload: unknown): string | null {
   return null;
 }
 
-function useExternalLinksPlugin(host: FrameHostContext): ExternalLinksPluginState {
+function useHrefClickPlugin(host: FrameHostContext): HrefClickPluginState {
   const overlay = useAnnotatorOverlayOptional();
   const [localHref, setLocalHref] = useState<string | null>(null);
 
   const pendingHref = overlay
-    ? overlay.dialog.type === "plugin" && overlay.dialog.pluginId === EXTERNAL_LINKS_PLUGIN_ID
+    ? overlay.dialog.type === "plugin" && overlay.dialog.pluginId === HREF_CLICK_PLUGIN_ID
       ? hrefFromPayload(overlay.dialog.payload)
       : null
     : localHref;
 
   const promptHref = useCallback(
     (href: string) => {
-      if (overlay) overlay.openPluginDialog(EXTERNAL_LINKS_PLUGIN_ID, { href });
+      if (overlay) overlay.openPluginDialog(HREF_CLICK_PLUGIN_ID, { href });
       else setLocalHref(href);
     },
     [overlay],
@@ -70,15 +69,7 @@ function useExternalLinksPlugin(host: FrameHostContext): ExternalLinksPluginStat
   useEffect(() => {
     const doc = host.document;
     if (!doc) return;
-    return startExternalLinkInterceptor(
-      doc,
-      (href) => {
-        if (!navigateToFrameFragment(doc, href, host.pageUrl, window)) {
-          promptHref(href);
-        }
-      },
-      { sourcePageUrl: host.pageUrl },
-    );
+    return startHrefClickInterceptor(doc, promptHref, { sourcePageUrl: host.pageUrl });
   }, [host.document, host.pageUrl, promptHref]);
 
   return useMemo(
@@ -87,8 +78,8 @@ function useExternalLinksPlugin(host: FrameHostContext): ExternalLinksPluginStat
   );
 }
 
-export function ExternalLinkDialog() {
-  const state = useFramePlugin(externalLinksPlugin);
+export function HrefClickDialog() {
+  const state = useFramePlugin(hrefClickPlugin);
   const host = useFrameHost();
   if (!state?.pendingHref || !host) return null;
 
@@ -116,19 +107,19 @@ export function ExternalLinkDialog() {
   );
 }
 
-export const externalLinksPlugin = defineFramePlugin<ExternalLinksPluginState>({
-  id: EXTERNAL_LINKS_PLUGIN_ID,
-  usePlugin: useExternalLinksPlugin,
-  Dialog: ExternalLinkDialog,
+export const hrefClickPlugin = defineFramePlugin<HrefClickPluginState>({
+  id: HREF_CLICK_PLUGIN_ID,
+  usePlugin: useHrefClickPlugin,
+  Dialog: HrefClickDialog,
 });
 
-export function useExternalLinks(): ExternalLinksPluginState | undefined {
-  return useFramePlugin(externalLinksPlugin);
+export function useHrefClick(): HrefClickPluginState | undefined {
+  return useFramePlugin(hrefClickPlugin);
 }
 
-export { startExternalLinkInterceptor, type ExternalLinkInterceptorOptions } from "./dom.ts";
+export { startHrefClickInterceptor, type HrefClickInterceptorOptions } from "./dom.ts";
 export {
   FRAME_SOURCE_BASE_META_NAME,
-  resolveExternalLinkHref,
-  type ExternalLinkResolutionOptions,
+  resolveHref,
+  type HrefResolutionOptions,
 } from "./resolve.ts";

@@ -1,11 +1,17 @@
 import {
-  FRAME_SOURCE_BASE_META_NAME,
-  resolveExternalLinkHref,
+  navigateToFrameFragment,
+  pushFrameFragment,
+  scrollToFrameFragment,
+} from "../../browser/fragments.ts";
+import {
+  htmlAliasFragment,
+  resolveHref,
+  sourceBaseMetaSelector,
 } from "./resolve.ts";
 
-export type ExternalLinkInterceptorOptions = {
-  appOrigin?: string;
-  sourcePageUrl?: string;
+export type HrefClickInterceptorOptions = {
+  sourcePageUrl: string;
+  appWindow?: Pick<Window, "location" | "history">;
 };
 
 function eventTargetElement(target: EventTarget | null, doc: Document): Element | null {
@@ -33,12 +39,11 @@ function eventTargetElement(target: EventTarget | null, doc: Document): Element 
   return null;
 }
 
-export function startExternalLinkInterceptor(
+export function startHrefClickInterceptor(
   doc: Document,
-  onExternalHref: (href: string) => void,
-  options: ExternalLinkInterceptorOptions = {},
+  promptHref: (href: string) => void,
+  { sourcePageUrl, appWindow = window }: HrefClickInterceptorOptions,
 ): () => void {
-  const appOrigin = options.appOrigin || window.location.origin;
   const frameWindow = doc.defaultView;
   const listenerOptions = { capture: true };
 
@@ -53,21 +58,29 @@ export function startExternalLinkInterceptor(
 
     const target = eventTargetElement(event.target, doc);
     const anchor = target?.closest<HTMLAnchorElement | HTMLAreaElement>("a[href], area[href]");
-    const href = resolveExternalLinkHref(anchor?.getAttribute("href"), {
-      appOrigin,
-      sourcePageUrl: options.sourcePageUrl,
-      sourceBaseUrl: doc
-        .querySelector<HTMLMetaElement>(`meta[name="${FRAME_SOURCE_BASE_META_NAME}"]`)
-        ?.content,
-      documentBaseUrl: anchor?.ownerDocument.baseURI,
-      documentUrl: anchor?.ownerDocument.location?.href,
+    if (!anchor) return;
+
+    const href = resolveHref(anchor.getAttribute("href"), {
+      appOrigin: appWindow.location.origin,
+      sourcePageUrl,
+      sourceBaseUrl: doc.querySelector<HTMLMetaElement>(sourceBaseMetaSelector())?.content,
+      documentBaseUrl: doc.baseURI,
+      documentUrl: doc.location?.href,
     });
     if (!href) return;
 
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
-    onExternalHref(href);
+    if (navigateToFrameFragment(doc, href, sourcePageUrl, appWindow)) return;
+
+    // A filename match alone is ambiguous. Verify the destination in this frame.
+    const fragment = htmlAliasFragment(href, sourcePageUrl);
+    if (fragment && scrollToFrameFragment(doc, fragment)) {
+      pushFrameFragment(appWindow, fragment);
+      return;
+    }
+    promptHref(href);
   };
 
   frameWindow?.addEventListener("click", handleClick, listenerOptions);
