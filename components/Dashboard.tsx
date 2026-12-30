@@ -572,12 +572,16 @@ function AuthenticatedDashboard() {
     }
   }
 
+  const libraryQueries = [pagesQuery, annotationsQuery, pageNotesQuery, websitesQuery];
+  // A local read can be ready before the first snapshot reaches the partial replica.
+  const waitingForSnapshot =
+    (syncStatus === "idle" || syncStatus === "syncing")
+    && libraryQueries.some((query) => query.status === "ready" && !query.complete);
   const loading =
     !syncStatusHook.ready
-    || pagesQuery.status === "loading"
-    || annotationsQuery.status === "loading"
-    || pageNotesQuery.status === "loading"
-    || websitesQuery.status === "loading"
+    || libraryQueries.some((query) => query.status === "loading")
+    || waitingForSnapshot
+    || (syncStatus === "syncing" && !syncStatusHook.status.lastSyncedAt)
     || highlightColors.loading;
 
   useEffect(() => {

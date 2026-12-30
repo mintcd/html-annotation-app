@@ -47,30 +47,30 @@ Open **`http://localhost:5001`**:
 
 All scripts are defined in [package.json](../../package.json):
 
-| Command | Underlying action | Purpose |
-| --- | --- | --- |
-| `npm run dev` | `vinext dev --port 5001 --host 0.0.0.0` | Start local development server on port `5001`. |
-| `npm run sync` | `sync-engine validate && sync-engine generate sql ... && sync-engine generate client ...` | Validate `sync.config.ts` and regenerate `migrations/0011_sync_v3_initial.sql` and `lib/sync.ts`. |
-| `npm run sync:check` | `sync-engine validate` | Validate schema across SQL remote, Ordered KV complete/partial, and D1 checks without writing. |
-| `npm run cf:typegen` | `wrangler types` | Refresh `worker-configuration.d.ts` after editing `wrangler.jsonc`. |
-| `npm test` | `node --test tests/*.test.ts` | Run the automated Node, `jsdom` real-webpage, and Miniflare D1 test suite. |
-| `npm run test:browser` | `node --test tests/browser/*.browser.test.ts` | Run full-page headless Chromium reconstruction & performance tests against frozen real-webpage fixtures. |
-| `npm run typecheck` | `vinext typegen && tsc --noEmit` | Generate Vinext route types and run TypeScript checking. |
-| `npm run lint` | `vinext lint` | Run ESLint rules (including the `annotation/fcis-pure-core` purity guard on `core/**`). |
-| `npm run build` | `npm run sync:check && vinext build` | Validate schema (`prebuild`) and build client + Worker output. |
-| `npm run start` | `vinext start` | Serve the built app locally. |
-| `npm run deploy` | `npx @vinext/cloudflare deploy` | Deploy the Worker and static assets to Cloudflare. |
+| Command                | Underlying action                                                                         | Purpose                                                                                                  |
+| ---------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `npm run dev`          | `vinext dev --port 5001 --host 0.0.0.0`                                                   | Start local development server on port `5001`.                                                           |
+| `npm run sync`         | `sync-engine validate && sync-engine generate sql ... && sync-engine generate client ...` | Validate `sync.config.ts` and regenerate `migrations/0011_sync_v3_initial.sql` and `lib/sync.ts`.        |
+| `npm run sync:check`   | `sync-engine validate`                                                                    | Validate schema across SQL remote, Ordered KV complete/partial, and D1 checks without writing.           |
+| `npm run cf:typegen`   | `wrangler types`                                                                          | Refresh `worker-configuration.d.ts` after editing `wrangler.jsonc`.                                      |
+| `npm test`             | `node --test tests/*.test.ts`                                                             | Run the automated Node, `jsdom` real-webpage, and Miniflare D1 test suite.                               |
+| `npm run test:browser` | `node --test tests/browser/*.browser.test.ts`                                             | Run full-page headless Chromium reconstruction & performance tests against frozen real-webpage fixtures. |
+| `npm run typecheck`    | `vinext typegen && tsc --noEmit`                                                          | Generate Vinext route types and run TypeScript checking.                                                 |
+| `npm run lint`         | `vinext lint`                                                                             | Run ESLint rules (including the `annotation/fcis-pure-core` purity guard on `core/**`).                  |
+| `npm run build`        | `npm run sync:check && vinext build`                                                      | Validate schema (`prebuild`) and build client + Worker output.                                           |
+| `npm run start`        | `vinext start`                                                                            | Serve the built app locally.                                                                             |
+| `npm run deploy`       | `npx @vinext/cloudflare deploy`                                                           | Deploy the Worker and static assets to Cloudflare.                                                       |
 
 ### Automated test suite (`tests/*.test.ts`)
 
-| Area | Test files |
-| --- | --- |
-| Pure domain records, search & atomic delete plans | `domainRecords.test.ts` |
-| Anchors, real-webpage reconstruction, sanitizer & pure retry session state | `textAnchor.test.ts`, `realWebpageReconstruction.test.ts`, `browser/realWebpageReconstruction.browser.test.ts`, `sanitizeHtml.test.ts`, `annotationSessionState.test.ts` |
-| URL normalization, HTML/CSS transforms & routing | `url.test.ts`, `urlRewrite.test.ts`, `frameHtmlRewrite.test.ts`, `transformHtml.test.ts`, `frameRouting.test.ts`, `proxyCss.test.ts`, `sourceBase.test.ts`, `frameFragment.test.ts`, `externalLinkInterceptor.test.ts` |
-| Outbound fetches, pasted HTML & caches | `outboundRedirect.test.ts`, `pastedHtml.test.ts`, `frameCache.test.ts` |
-| Titles & dark-mode transforms | `pageTitle.test.ts`, `darkModeProxy.test.ts` |
-| Auth, session cache, worker, recovery, D1 50-call budget & v2→v3 migration | `syncServerAuth.test.ts`, `syncSessionCache.test.ts`, `syncWorker.test.ts`, `syncRecovery.test.ts`, `syncReplicaReset.test.ts`, `syncD1Budget.test.ts`, `v2Migration.test.ts` |
+| Area                                                                       | Test files                                                                                                                                                                                                             |
+| -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pure domain records, search & atomic delete plans                          | `domainRecords.test.ts`                                                                                                                                                                                                |
+| Anchors, real-webpage reconstruction, sanitizer & pure retry session state | `textAnchor.test.ts`, `realWebpageReconstruction.test.ts`, `browser/realWebpageReconstruction.browser.test.ts`, `sanitizeHtml.test.ts`, `annotationSessionState.test.ts`                                               |
+| URL normalization, HTML/CSS transforms & routing                           | `url.test.ts`, `urlRewrite.test.ts`, `frameHtmlRewrite.test.ts`, `transformHtml.test.ts`, `frameRouting.test.ts`, `proxyCss.test.ts`, `sourceBase.test.ts`, `frameFragment.test.ts`, `externalLinkInterceptor.test.ts` |
+| Outbound fetches, pasted HTML & caches                                     | `outboundRedirect.test.ts`, `pastedHtml.test.ts`, `frameCache.test.ts`                                                                                                                                                 |
+| Titles & dark-mode transforms                                              | `pageTitle.test.ts`, `darkModeProxy.test.ts`                                                                                                                                                                           |
+| Auth, session cache, worker, recovery, D1 50-call budget & v2→v3 migration | `syncServerAuth.test.ts`, `syncSessionCache.test.ts`, `syncWorker.test.ts`, `syncRecovery.test.ts`, `syncReplicaReset.test.ts`, `syncD1Budget.test.ts`, `v2Migration.test.ts`                                          |
 
 ## 3. Enforcing Functional Core / Runtime Boundaries
 
@@ -87,7 +87,7 @@ Read [Annotation anchoring model](../2-architecture/2-annotation-anchoring-model
 
 1. **Creation path ([components/SelectionToolbar.tsx](../../components/SelectionToolbar.tsx)):** Clone the non-collapsed range, build the `TextAnchor` and sanitized excerpt, and await local persistence (`createAnnotation`) **before** calling `highlightRange()`.
 2. **Editing & resizing ([components/FocusedAnnotationToolbar.tsx](../../components/FocusedAnnotationToolbar.tsx), [components/AnnotationResizeHandles.tsx](../../components/AnnotationResizeHandles.tsx)):** Preserve the anchor capture → unwrap → reconstruct → sanitize excerpt → rewrap → persist → rollback sequence.
-3. **Batch recovery ([shell/dom/highlights.ts](../../shell/dom/highlights.ts) & [core/annotation/sessionState.ts](../../core/annotation/sessionState.ts)):** Keep `applyAnnotationHighlights()` free of persistence I/O (returning `{ matched, failed, anchorRepairs }`) and put timing/retry state transitions in pure `sessionState.ts`.
+3. **Batch recovery ([shell/dom/highlight.ts](../../shell/dom/highlight.ts) & [core/annotation/sessionState.ts](../../core/annotation/sessionState.ts)):** Keep `applyAnnotationHighlights()` free of persistence I/O (returning `{ matched, failed, anchorRepairs }`) and put timing/retry state transitions in pure `sessionState.ts`.
 4. **Verification:** Update `tests/textAnchor.test.ts`, `tests/realWebpageReconstruction.test.ts`, `tests/browser/realWebpageReconstruction.browser.test.ts`, `tests/sanitizeHtml.test.ts`, and `tests/annotationSessionState.test.ts`, run both `npm test` and `npm run test:browser`, and verify pointer/touch resizing, mode switches, and rollback in a browser.
 
 ## 5. Workflow: Changing synced data
@@ -108,8 +108,8 @@ Read [Sync, auth, and recovery model](../2-architecture/4-sync-auth-and-recovery
 
 ## 6. Ownership boundaries
 
-| Files | Ownership | Rule |
-| --- | --- | --- |
-| `lib/sync.ts`, `migrations/0011_sync_v3_initial.sql` | Generated (`npm run sync`) | Regenerate from `sync.config.ts`; review SQL diffs and apply migrations explicitly. |
-| `sync.config.ts`, `authorize.ts`, `app/api/sync/route.ts`, `public/sw.js`, `src/core/**`, `src/browser/**`, `src/server/**`, `src/sync/**`, `src/plugins/**` | Application-owned | Edit directly; ESLint enforces `src/core/**` purity. |
-| `components/design-system/`, `components/text-editor/`, `src/hooks/` | Git submodules | Maintain in their upstream repositories and update submodule pointers. |
+| Files                                                                                                                                                        | Ownership                  | Rule                                                                                |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------- | ----------------------------------------------------------------------------------- |
+| `lib/sync.ts`, `migrations/0011_sync_v3_initial.sql`                                                                                                         | Generated (`npm run sync`) | Regenerate from `sync.config.ts`; review SQL diffs and apply migrations explicitly. |
+| `sync.config.ts`, `authorize.ts`, `app/api/sync/route.ts`, `public/sw.js`, `src/core/**`, `src/browser/**`, `src/server/**`, `src/sync/**`, `src/plugins/**` | Application-owned          | Edit directly; ESLint enforces `src/core/**` purity.                                |
+| `components/design-system/`, `components/text-editor/`, `src/hooks/`                                                                                         | Git submodules             | Maintain in their upstream repositories and update submodule pointers.              |

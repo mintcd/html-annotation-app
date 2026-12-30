@@ -6,12 +6,12 @@ The [requirements](../1-requirements/srs.md) (`SR201`–`SR213`) require that te
 
 A browser `Range` holds live DOM node pointers (`startContainer`, `endContainer`) that become invalid on reload — and even within the same session as soon as `appendChild()` wraps an earlier overlapping highlight (per the WHATWG DOM `remove` spec, moving a node ejects overlapping live `Range` boundaries out of that node). Conversely, persisted HTML excerpts pass through a strict allowlist sanitizer (`sanitizeAnnotationHtml()`) that strips attributes, media, and renderer markup for safe display; they cannot reconstruct exact source positions.
 
-| Artifact | Durable in sync? | Role |
-| --- | --- | --- |
-| `exact`, `prefix`, `suffix` | Yes (`Annotation` arrows) | Canonical trimmed quote and surrounding context used to recover DOM ranges across reloads. |
-| `start`, `end`, `transientOffsets` | No (transient in-memory hint) | Offsets into the current normalized `TextIndex`; hydrated on load as `start: 0`, `end: exact.length`, `transientOffsets: true` so reloaded rows never masquerade as verified offset-0 hits. |
-| `html` excerpt | Yes (`Annotation.html`, `""` when empty) | Sanitized display HTML for library/panel previews; never used as range-recovery input. |
-| `<span class="highlighted-text">` | No (ephemeral DOM) | Presentation wrappers around leaf `Text` nodes and atomic math containers, tagged with `data-highlight-id` and `--highlight-color`. |
+| Artifact                           | Durable in sync?                         | Role                                                                                                                                                                                        |
+| ---------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `exact`, `prefix`, `suffix`        | Yes (`Annotation` arrows)                | Canonical trimmed quote and surrounding context used to recover DOM ranges across reloads.                                                                                                  |
+| `start`, `end`, `transientOffsets` | No (transient in-memory hint)            | Offsets into the current normalized `TextIndex`; hydrated on load as `start: 0`, `end: exact.length`, `transientOffsets: true` so reloaded rows never masquerade as verified offset-0 hits. |
+| `html` excerpt                     | Yes (`Annotation.html`, `""` when empty) | Sanitized display HTML for library/panel previews; never used as range-recovery input.                                                                                                      |
+| `<span class="highlighted-text">`  | No (ephemeral DOM)                       | Presentation wrappers around leaf `Text` nodes and atomic math containers, tagged with `data-highlight-id` and `--highlight-color`.                                                         |
 
 ## Stable anchoring root and normalized text index (`TextIndex`)
 
@@ -89,7 +89,7 @@ When `findOccurrences(T, q)` returns `0` matches and $|q| \ge 24$, `findFuzzyAnc
 
 Under the FCIS split, DOM highlight application and retry timing remain cleanly decoupled from sync I/O:
 
-1. **Pre-split atomic leaf-node & math wrapping (`SR207`–`SR208`):** `applyAnnotationHighlights()` ([shell/dom/highlights.ts](../../shell/dom/highlights.ts)) builds one fresh `TextIndex`, resolves every annotation via `getRange()`, and delegates DOM wrapping to `highlightRangesBatch()` ([shell/dom/dom.ts](../../shell/dom/dom.ts)):
+1. **Pre-split atomic leaf-node & math wrapping (`SR207`–`SR208`):** `applyAnnotationHighlights()` ([shell/dom/highlight.ts](../../shell/dom/highlight.ts)) builds one fresh `TextIndex`, resolves every annotation via `getRange()`, and delegates DOM wrapping to `highlightRangesBatch()` ([shell/dom/dom.ts](../../shell/dom/dom.ts)):
    - Expands any range boundary landing inside a rendered math container to wrap the container atomically (avoiding fragmenting highlights inside MathJax's internal positioned `<nobr aria-hidden="true">` spans).
    - Collects all leaf `Text` slices and atomic math containers across the whole batch **before mutating the DOM** (pruning `<script>`, `<style>`, assistive MathML, hidden nodes, whitespace-only slices, and structural table/list parents like `<tbody>`/`<tr>`).
    - Splits each affected `Text` node **once** right-to-left across all combined cut points in the batch, then wraps the resulting immutable atomic `Text` pieces and math containers directly. Because no live `Range` pointers are reused across `appendChild()` mutations, overlapping, nested, and identical highlights render exact boundaries and survive independent `removeHighlights()` calls.

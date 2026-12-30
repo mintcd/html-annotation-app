@@ -29,7 +29,7 @@ import {
   applyAnnotationHighlights,
   type AnnotationAnchorRepair,
   type AnnotationHighlightFailure,
-} from "./highlights.ts";
+} from "./highlight.ts";
 import { ensureFrameCacheReady, refreshFrameBundle } from "./frameCacheClient.ts";
 import {
   framePathFromUrl,

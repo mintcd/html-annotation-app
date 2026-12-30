@@ -22,4 +22,4 @@ export {
   type AnnotationAnchorRepair,
   type AnnotationHighlightFailure,
   type AnnotationHighlightResult,
-} from "./highlights.ts";
+} from "./highlight.ts";

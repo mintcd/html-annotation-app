@@ -126,11 +126,13 @@ export default function PageLibrary({
               </span>
               <div>
                 <h1 className="dashboard-library-title">All pages</h1>
-                <p className="dashboard-library-summary">
-                  {searchQuery
-                    ? `${pages.length} result${pages.length === 1 ? "" : "s"} matching "${searchQuery}"`
-                    : `${totalUrls} page${totalUrls === 1 ? "" : "s"} with ${totalAnnotations} highlight${totalAnnotations === 1 ? "" : "s"}`}
-                </p>
+                {(hasPages || !loading) && (
+                  <p className="dashboard-library-summary">
+                    {searchQuery
+                      ? `${pages.length} result${pages.length === 1 ? "" : "s"} matching "${searchQuery}"`
+                      : `${totalUrls} page${totalUrls === 1 ? "" : "s"} with ${totalAnnotations} highlight${totalAnnotations === 1 ? "" : "s"}`}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -607,22 +609,24 @@ function LibraryEmptyState({
   searchQuery,
   loading,
 }: LibraryEmptyStateProps) {
+  const { icon, title, description } = loading
+    ? { icon: <FiClock />, title: "Loading annotated pages", description: null }
+    : searchQuery
+      ? {
+          icon: <FiSearch />,
+          title: "Nothing found",
+          description: `No page, highlight, or note matches "${searchQuery}".`,
+        }
+      : { icon: <FiFileText />, title: "No annotated pages yet", description: "Add a page to begin." };
+
   return (
-    <section className="dashboard-empty">
+    <section className="dashboard-empty" aria-busy={loading}>
       <div className="dashboard-empty-card">
         <div className="dashboard-empty-visual" aria-hidden="true">
-          {searchQuery ? <FiSearch /> : <FiFileText />}
+          {icon}
         </div>
-        <h2 className="dashboard-empty-title">
-          {searchQuery ? "Nothing found" : "No annotated pages yet"}
-        </h2>
-        <p className="dashboard-empty-description">
-          {searchQuery
-            ? `No page, highlight, or note matches "${searchQuery}".`
-            : loading
-              ? "Loading your annotation library..."
-              : "Add a page to begin."}
-        </p>
+        <h2 className="dashboard-empty-title">{title}</h2>
+        {description && <p className="dashboard-empty-description">{description}</p>}
       </div>
     </section>
   );
