@@ -118,6 +118,13 @@ const sidebarStyles = {
     padding: 'var(--ds-space-4) var(--ds-space-4) var(--ds-space-3)',
   },
 
+  headerActions: {
+    display: 'flex',
+    flex: '0 0 auto',
+    alignItems: 'center',
+    gap: 'var(--ds-space-1)',
+  },
+
   pageIdentity: {
     minWidth: 0,
     display: 'flex',

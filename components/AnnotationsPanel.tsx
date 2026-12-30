@@ -6,7 +6,7 @@ import { useAnnotationContext } from "./Annotator.context";
 import { useMobile, useHotkey, useClickOutside } from "../src/hooks";
 import AnnotationList from "./AnnotationList";
 import PageNoteEditor from "./PageNoteEditor";
-import { BoxList, Sort, Refresh, Times } from "./icons";
+import { BoxList, Dashboard, Sort, Refresh, Times } from "./icons";
 import {
   DarkModeToggle,
   PasteHtmlButton,
@@ -232,14 +232,26 @@ export default function AnnotationsPanel({
                   <span style={styles.pageDetail} title={pageUrl}>{pageIdentity.detail}</span>
                 </span>
               </div>
-              <IconButton
-                label="Close annotations panel"
-                title="Close panel"
-                size="small"
-                onClick={() => setPanelOpen(false)}
-              >
-                <Times size={13} />
-              </IconButton>
+              <div style={styles.headerActions}>
+                <IconButton
+                  label="Back to dashboard"
+                  title="Back to dashboard"
+                  size="small"
+                  onClick={() => {
+                    window.location.href = '/';
+                  }}
+                >
+                  <Dashboard size={14} />
+                </IconButton>
+                <IconButton
+                  label="Close annotations panel"
+                  title="Close panel"
+                  size="small"
+                  onClick={() => setPanelOpen(false)}
+                >
+                  <Times size={13} />
+                </IconButton>
+              </div>
             </div>
 
             <div style={styles.toolbarSection}>
