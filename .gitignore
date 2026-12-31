@@ -29,6 +29,8 @@ debug.log
 # local env files
 .env.local
 .env.development
+.dev.vars
+.dev.vars.*
 
 # typescript
 *.tsbuildinfo

@@ -11,6 +11,7 @@ import Dropdown from "./Dropdown";
 import { OfflineModeToggle } from "./OfflineModeToggle";
 import PageNoteEditor from "./PageNoteEditor";
 import { PasteHtmlButton } from "./PasteHtmlButton";
+import { ReadAloudToggle } from "./ReadAloudToggle";
 import { ReadingModeToggle } from "./ReadingModeToggle";
 import { TableOfContentsToggle } from "./TableOfContentsToggle";
 import { Badge } from "./design-system/badge";
@@ -542,6 +543,7 @@ export function AnnotatorToolbar() {
                 <div className={styles.menuDivider} role="separator" />
 
                 <TableOfContentsToggle variant="menu-item" />
+                <ReadAloudToggle variant="menu-item" onToggle={closePanel} />
                 <OfflineModeToggle variant="menu-item" />
                 <DarkModeToggle variant="menu-item" />
                 <ReadingModeToggle variant="menu-item" />

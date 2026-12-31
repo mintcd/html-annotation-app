@@ -1,0 +1,1368 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useFramePlugin } from "../FramePluginProvider.tsx";
+import { defineFramePlugin, type FrameHostContext } from "../types.ts";
+import {
+  createReadAloudHighlighter,
+  extractDocumentSentences,
+  findFirstVisibleSentenceIndex,
+  findSentenceIndexAtPoint,
+  findSentenceIndexForSelection,
+  type ReadAloudHighlighter,
+  type ReadAloudSentence,
+} from "./dom.ts";
+import {
+  buildTtsEndpointUrl,
+  clampTtsPauseMs,
+  clampTtsSpeed,
+  computeTransitionPauseMs,
+  DEFAULT_PARAGRAPH_PAUSE_MS,
+  DEFAULT_SENTENCE_PAUSE_MS,
+  DEFAULT_TTS_MODEL,
+  DEFAULT_TTS_SPEED,
+  DEFAULT_TTS_VOICE_ID,
+  isLocalTtsBaseUrl,
+  normalizeCustomTtsBaseUrl,
+  normalizeTtsVoices,
+  resolveVoiceSelection,
+  type TtsServerConfig,
+  type TtsVoice,
+} from "./tts.ts";
+
+const SERVER_URL_STORAGE_KEY = "anno.readAloud.serverUrl";
+const API_KEY_STORAGE_KEY = "anno.readAloud.apiKey";
+const VOICE_STORAGE_KEY = "anno.readAloud.voice";
+const MODEL_STORAGE_KEY = "anno.readAloud.model";
+const SPEED_STORAGE_KEY = "anno.readAloud.speed";
+const SENTENCE_PAUSE_STORAGE_KEY = "anno.readAloud.sentencePauseMs";
+const PARAGRAPH_PAUSE_STORAGE_KEY = "anno.readAloud.paragraphPauseMs";
+const MAX_AUDIO_CACHE_ENTRIES = 6;
+const INTERACTIVE_DOUBLE_CLICK_SELECTOR =
+  "input, textarea, select, button, [contenteditable='true'], [contenteditable='']";
+
+export type ReadAloudStatus = "idle" | "loading" | "playing" | "paused" | "error";
+
+export type ReadAloudSentenceItem = {
+  readonly index: number;
+  readonly paragraphIndex: number;
+  readonly text: string;
+};
+
+export type UpdateTtsServerResult =
+  | { readonly ok: true; readonly baseUrl: string }
+  | { readonly ok: false; readonly error: string };
+
+export type ReadAloudPluginState = {
+  readonly open: boolean;
+  readonly available: boolean;
+  readonly configured: boolean;
+  readonly status: ReadAloudStatus;
+  readonly sentences: readonly ReadAloudSentenceItem[];
+  readonly currentIndex: number;
+  readonly currentSentence: ReadAloudSentenceItem | null;
+  readonly voices: readonly TtsVoice[];
+  readonly voicesLoading: boolean;
+  readonly voicesError: string | null;
+  readonly serverUrl: string;
+  readonly apiKey: string;
+  readonly voiceId: string;
+  readonly model: string;
+  readonly speed: number;
+  readonly sentencePauseMs: number;
+  readonly paragraphPauseMs: number;
+  readonly error: string | null;
+  readonly openBar: () => void;
+  readonly toggleBar: () => void;
+  readonly close: () => void;
+  readonly play: (startIndex?: number) => void;
+  readonly pause: () => void;
+  readonly togglePlayPause: () => void;
+  readonly stop: () => void;
+  readonly next: () => void;
+  readonly previous: () => void;
+  readonly jumpTo: (index: number) => void;
+  readonly setVoice: (voiceId: string, model?: string) => void;
+  readonly setModel: (model: string) => void;
+  readonly setSpeed: (speed: number) => void;
+  readonly setSentencePauseMs: (ms: number) => void;
+  readonly setParagraphPauseMs: (ms: number) => void;
+  readonly updateServerConfig: (baseUrl: string, apiKey: string) => UpdateTtsServerResult;
+  readonly clearServerConfig: () => void;
+  readonly reloadVoices: () => Promise<void>;
+};
+
+type CachedAudioEntry = {
+  promise: Promise<string>;
+  url?: string;
+};
+
+function readStoredString(key: string, fallback = ""): string {
+  if (typeof window === "undefined") return fallback;
+  try {
+    return window.localStorage.getItem(key)?.trim() || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function readStoredSpeed(): number {
+  if (typeof window === "undefined") return DEFAULT_TTS_SPEED;
+  try {
+    const raw = window.localStorage.getItem(SPEED_STORAGE_KEY);
+    if (!raw) return DEFAULT_TTS_SPEED;
+    return clampTtsSpeed(Number(raw));
+  } catch {
+    return DEFAULT_TTS_SPEED;
+  }
+}
+
+function readStoredPauseMs(key: string, fallback: number): number {
+  if (typeof window === "undefined") return fallback;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw === null || raw === "") return fallback;
+    return clampTtsPauseMs(Number(raw), fallback);
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStorage(key: string, value: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (value) {
+      window.localStorage.setItem(key, value);
+    } else {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage errors in restricted contexts.
+  }
+}
+
+function isInteractiveDoubleClickTarget(target: EventTarget | null): boolean {
+  if (!target || typeof (target as Node).nodeType !== "number") return false;
+  const node = target as Node;
+  const element = node.nodeType === 1 ? (node as Element) : node.parentElement;
+  if (!element || typeof element.closest !== "function") return false;
+  return Boolean(element.closest(INTERACTIVE_DOUBLE_CLICK_SELECTOR));
+}
+
+function speechCacheKey(
+  baseUrl: string,
+  model: string,
+  voiceId: string,
+  speed: number,
+  text: string,
+): string {
+  return `${baseUrl}|${model}|${voiceId}|${speed}|${text}`;
+}
+
+async function readApiError(response: Response, fallback: string): Promise<string> {
+  try {
+    const contentType = response.headers.get("content-type") ?? "";
+    if (contentType.includes("application/json")) {
+      const payload = (await response.json()) as {
+        error?: unknown;
+        detail?: unknown;
+      };
+      if (typeof payload.error === "string" && payload.error.trim()) {
+        return payload.error.trim();
+      }
+      if (
+        payload.error
+        && typeof payload.error === "object"
+        && typeof (payload.error as { message?: unknown }).message === "string"
+      ) {
+        return (payload.error as { message: string }).message.trim();
+      }
+      if (typeof payload.detail === "string" && payload.detail.trim()) {
+        return payload.detail.trim();
+      }
+    }
+    const text = (await response.text()).trim();
+    if (text) return text.slice(0, 200);
+  } catch {
+    // Ignore unreadable error responses.
+  }
+  return fallback;
+}
+
+function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
+  const [open, setOpen] = useState(false);
+  const [status, setStatus] = useState<ReadAloudStatus>("idle");
+  const [sentences, setSentences] = useState<readonly ReadAloudSentence[]>([]);
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [serverUrl, setServerUrlState] = useState(() =>
+    readStoredString(SERVER_URL_STORAGE_KEY),
+  );
+  const [apiKey, setApiKeyState] = useState(() =>
+    readStoredString(API_KEY_STORAGE_KEY),
+  );
+  const [voices, setVoices] = useState<readonly TtsVoice[]>([]);
+  const [voicesLoading, setVoicesLoading] = useState(false);
+  const [voicesError, setVoicesError] = useState<string | null>(null);
+  const [voiceId, setVoiceIdState] = useState(() =>
+    readStoredString(VOICE_STORAGE_KEY, DEFAULT_TTS_VOICE_ID),
+  );
+  const [model, setModelState] = useState(() =>
+    readStoredString(MODEL_STORAGE_KEY, DEFAULT_TTS_MODEL),
+  );
+  const [speed, setSpeedState] = useState(readStoredSpeed);
+  const [sentencePauseMs, setSentencePauseMsState] = useState(() =>
+    readStoredPauseMs(SENTENCE_PAUSE_STORAGE_KEY, DEFAULT_SENTENCE_PAUSE_MS),
+  );
+  const [paragraphPauseMs, setParagraphPauseMsState] = useState(() =>
+    readStoredPauseMs(PARAGRAPH_PAUSE_STORAGE_KEY, DEFAULT_PARAGRAPH_PAUSE_MS),
+  );
+  const [error, setError] = useState<string | null>(null);
+
+  const sentencesRef = useRef<readonly ReadAloudSentence[]>([]);
+  const currentIndexRef = useRef(0);
+  const statusRef = useRef<ReadAloudStatus>("idle");
+  const voicesRef = useRef<readonly TtsVoice[]>(voices);
+  const serverUrlRef = useRef(serverUrl);
+  const apiKeyRef = useRef(apiKey);
+  const voiceIdRef = useRef(voiceId);
+  const modelRef = useRef(model);
+  const speedRef = useRef(speed);
+  const sentencePauseMsRef = useRef(sentencePauseMs);
+  const paragraphPauseMsRef = useRef(paragraphPauseMs);
+  const voicesLoadedKeyRef = useRef<string | null>(null);
+  const voicesRequestIdRef = useRef(0);
+
+  const highlighterRef = useRef<ReadAloudHighlighter | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const pauseTimerRef = useRef<number | null>(null);
+  const playRunIdRef = useRef(0);
+  const loadedAudioKeyRef = useRef<string | null>(null);
+  const activePlayingUrlRef = useRef<string | null>(null);
+  const audioCacheRef = useRef<Map<string, CachedAudioEntry>>(new Map());
+  const inFlightControllersRef = useRef<Set<AbortController>>(new Set());
+
+  sentencesRef.current = sentences;
+  currentIndexRef.current = currentIndex;
+  statusRef.current = status;
+  voicesRef.current = voices;
+  serverUrlRef.current = serverUrl;
+  apiKeyRef.current = apiKey;
+  voiceIdRef.current = voiceId;
+  modelRef.current = model;
+  speedRef.current = speed;
+  sentencePauseMsRef.current = sentencePauseMs;
+  paragraphPauseMsRef.current = paragraphPauseMs;
+
+  const clearPauseTimer = useCallback(() => {
+    if (pauseTimerRef.current !== null) {
+      window.clearTimeout(pauseTimerRef.current);
+      pauseTimerRef.current = null;
+    }
+  }, []);
+
+  const abortInFlightFetches = useCallback(() => {
+    for (const controller of inFlightControllersRef.current) {
+      controller.abort();
+    }
+    inFlightControllersRef.current.clear();
+  }, []);
+
+  const clearAudioCache = useCallback(() => {
+    for (const entry of audioCacheRef.current.values()) {
+      if (entry.url) {
+        try {
+          URL.revokeObjectURL(entry.url);
+        } catch {
+          // Ignore revoke failures.
+        }
+      }
+    }
+    audioCacheRef.current.clear();
+    activePlayingUrlRef.current = null;
+    loadedAudioKeyRef.current = null;
+  }, []);
+
+  const ensureAudioElement = useCallback((): HTMLAudioElement | null => {
+    if (typeof window === "undefined" || typeof Audio === "undefined") {
+      return null;
+    }
+    if (!audioRef.current) {
+      audioRef.current = new Audio();
+      audioRef.current.preload = "auto";
+    }
+    return audioRef.current;
+  }, []);
+
+  const stopAudioElement = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.onended = null;
+    audio.onerror = null;
+    try {
+      audio.pause();
+      audio.currentTime = 0;
+    } catch {
+      // Ignore media cleanup errors.
+    }
+    loadedAudioKeyRef.current = null;
+    activePlayingUrlRef.current = null;
+  }, []);
+
+  const evictOldAudioCacheEntries = useCallback(() => {
+    const cache = audioCacheRef.current;
+    while (cache.size > MAX_AUDIO_CACHE_ENTRIES) {
+      let evictedKey: string | null = null;
+      for (const [key, entry] of cache.entries()) {
+        if (entry.url && entry.url === activePlayingUrlRef.current) {
+          continue;
+        }
+        evictedKey = key;
+        if (entry.url) {
+          try {
+            URL.revokeObjectURL(entry.url);
+          } catch {
+            // Ignore revoke failures.
+          }
+        }
+        break;
+      }
+      if (!evictedKey) break;
+      cache.delete(evictedKey);
+    }
+  }, []);
+
+  const fetchSentenceAudioUrl = useCallback(
+    (
+      text: string,
+      selectedVoiceId: string,
+      selectedModel: string,
+      selectedSpeed: number,
+      serverOverride?: TtsServerConfig,
+    ): Promise<string> => {
+      const activeUrl = (serverOverride?.baseUrl ?? serverUrlRef.current).trim();
+      const activeKey = (serverOverride?.apiKey ?? apiKeyRef.current).trim();
+
+      if (!activeUrl) {
+        return Promise.reject(
+          new Error("Configure your TTS server URL in Read aloud settings first."),
+        );
+      }
+
+      const normalized = normalizeCustomTtsBaseUrl(activeUrl);
+      if (!normalized.ok) {
+        return Promise.reject(new Error(normalized.error));
+      }
+
+      const baseUrl = normalized.value;
+      const key = speechCacheKey(baseUrl, selectedModel, selectedVoiceId, selectedSpeed, text);
+      const existing = audioCacheRef.current.get(key);
+      if (existing) {
+        audioCacheRef.current.delete(key);
+        audioCacheRef.current.set(key, existing);
+        return existing.promise;
+      }
+
+      const controller = new AbortController();
+      inFlightControllersRef.current.add(controller);
+
+      const entry: CachedAudioEntry = { promise: Promise.resolve("") };
+      entry.promise = (async () => {
+        try {
+          let response: Response;
+
+          if (isLocalTtsBaseUrl(baseUrl)) {
+            const headers: Record<string, string> = {
+              "content-type": "application/json",
+              accept: "audio/mpeg, audio/*;q=0.9",
+            };
+            if (activeKey) {
+              headers.authorization = `Bearer ${activeKey}`;
+            }
+            response = await fetch(buildTtsEndpointUrl(baseUrl, "speech"), {
+              method: "POST",
+              headers,
+              body: JSON.stringify({
+                model: selectedModel,
+                voice: selectedVoiceId,
+                input: text,
+                speed: selectedSpeed,
+                response_format: "mp3",
+              }),
+              signal: controller.signal,
+            });
+          } else {
+            response = await fetch("/api/tts/speech", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                input: text,
+                voice: selectedVoiceId,
+                model: selectedModel,
+                speed: selectedSpeed,
+                server: {
+                  baseUrl,
+                  ...(activeKey ? { apiKey: activeKey } : {}),
+                },
+              }),
+              signal: controller.signal,
+            });
+          }
+
+          if (!response.ok) {
+            const message = await readApiError(
+              response,
+              `Read aloud request failed (HTTP ${response.status}).`,
+            );
+            throw new Error(message);
+          }
+
+          const blob = await response.blob();
+          if (blob.size === 0) {
+            throw new Error("TTS service returned empty audio.");
+          }
+
+          const objectUrl = URL.createObjectURL(blob);
+          entry.url = objectUrl;
+          evictOldAudioCacheEntries();
+          return objectUrl;
+        } catch (fetchError) {
+          audioCacheRef.current.delete(key);
+          throw fetchError;
+        } finally {
+          inFlightControllersRef.current.delete(controller);
+        }
+      })();
+
+      audioCacheRef.current.set(key, entry);
+      evictOldAudioCacheEntries();
+      return entry.promise;
+    },
+    [evictOldAudioCacheEntries],
+  );
+
+  const loadVoices = useCallback(
+    async (options: { readonly force?: boolean; readonly serverOverride?: TtsServerConfig } = {}) => {
+      const activeUrl = (options.serverOverride?.baseUrl ?? serverUrlRef.current).trim();
+      const activeKey = (options.serverOverride?.apiKey ?? apiKeyRef.current).trim();
+
+      if (!activeUrl) {
+        setVoices([]);
+        voicesRef.current = [];
+        setVoicesError(null);
+        return;
+      }
+
+      const normalized = normalizeCustomTtsBaseUrl(activeUrl);
+      if (!normalized.ok) {
+        setVoices([]);
+        voicesRef.current = [];
+        setVoicesError(normalized.error);
+        return;
+      }
+
+      const baseUrl = normalized.value;
+      const loadKey = `${baseUrl}|${activeKey ? "key" : "nokey"}`;
+      if (!options.force && voicesLoadedKeyRef.current === loadKey) {
+        return;
+      }
+
+      const requestId = ++voicesRequestIdRef.current;
+      setVoicesLoading(true);
+      setVoicesError(null);
+
+      try {
+        let response: Response;
+        if (isLocalTtsBaseUrl(baseUrl)) {
+          const headers: Record<string, string> = { accept: "application/json" };
+          if (activeKey) {
+            headers.authorization = `Bearer ${activeKey}`;
+          }
+          response = await fetch(buildTtsEndpointUrl(baseUrl, "voices"), {
+            method: "GET",
+            headers,
+          });
+        } else {
+          response = await fetch("/api/tts/voices", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              accept: "application/json",
+            },
+            body: JSON.stringify({
+              baseUrl,
+              ...(activeKey ? { apiKey: activeKey } : {}),
+            }),
+          });
+        }
+
+        if (voicesRequestIdRef.current !== requestId) return;
+
+        if (!response.ok) {
+          const message = response.status === 404
+            ? "This server does not expose /v1/voices. Enter a model and voice ID below."
+            : await readApiError(response, `Could not load voices (HTTP ${response.status}).`);
+          setVoices([]);
+          voicesRef.current = [];
+          setVoicesError(message);
+          return;
+        }
+
+        const payload: unknown = await response.json();
+        if (voicesRequestIdRef.current !== requestId) return;
+
+        const normalizedVoices = normalizeTtsVoices(payload, modelRef.current || DEFAULT_TTS_MODEL);
+        voicesLoadedKeyRef.current = loadKey;
+
+        if (normalizedVoices.length > 0) {
+          setVoices(normalizedVoices);
+          voicesRef.current = normalizedVoices;
+          setVoicesError(null);
+
+          const resolved = resolveVoiceSelection(
+            normalizedVoices,
+            voiceIdRef.current,
+            modelRef.current,
+          );
+          if (resolved.voiceId !== voiceIdRef.current || resolved.model !== modelRef.current) {
+            setVoiceIdState(resolved.voiceId);
+            setModelState(resolved.model);
+            voiceIdRef.current = resolved.voiceId;
+            modelRef.current = resolved.model;
+            writeStorage(VOICE_STORAGE_KEY, resolved.voiceId);
+            writeStorage(MODEL_STORAGE_KEY, resolved.model);
+          }
+        } else {
+          setVoices([]);
+          voicesRef.current = [];
+          setVoicesError("No voices returned by /v1/voices. Enter a model and voice ID below.");
+        }
+      } catch {
+        if (voicesRequestIdRef.current !== requestId) return;
+        setVoices([]);
+        voicesRef.current = [];
+        setVoicesError("Could not reach the TTS server to load voices.");
+      } finally {
+        if (voicesRequestIdRef.current === requestId) {
+          setVoicesLoading(false);
+        }
+      }
+    },
+    [],
+  );
+
+  const reloadVoices = useCallback(async () => {
+    await loadVoices({ force: true });
+  }, [loadVoices]);
+
+  const refreshDocumentSentences = useCallback(
+    (options: { readonly pickStartPosition?: boolean; readonly highlightCurrent?: boolean } = {}): readonly ReadAloudSentence[] => {
+      if (!host.document || !host.root) {
+        setSentences([]);
+        sentencesRef.current = [];
+        setCurrentIndex(0);
+        currentIndexRef.current = 0;
+        return [];
+      }
+
+      const extracted = extractDocumentSentences(host.document, host.root);
+      setSentences(extracted);
+      sentencesRef.current = extracted;
+
+      let nextIndex = Math.min(
+        Math.max(0, currentIndexRef.current),
+        Math.max(0, extracted.length - 1),
+      );
+
+      if (options.pickStartPosition && extracted.length > 0) {
+        const selectedIdx = findSentenceIndexForSelection(host.document, extracted);
+        if (selectedIdx >= 0) {
+          nextIndex = selectedIdx;
+        } else {
+          const visibleIdx = findFirstVisibleSentenceIndex(host.document, extracted);
+          nextIndex = visibleIdx >= 0 ? visibleIdx : 0;
+        }
+      }
+
+      setCurrentIndex(nextIndex);
+      currentIndexRef.current = nextIndex;
+
+      if (options.highlightCurrent && extracted[nextIndex]) {
+        highlighterRef.current?.highlight(extracted[nextIndex], { scroll: false });
+      }
+
+      return extracted;
+    },
+    [host.document, host.root],
+  );
+
+  const playAtIndex = useCallback(
+    (
+      requestedIndex: number,
+      overrideSettings?: {
+        readonly voiceId?: string;
+        readonly model?: string;
+        readonly speed?: number;
+        readonly server?: TtsServerConfig;
+      },
+    ) => {
+      clearPauseTimer();
+
+      const activeServerUrl = (overrideSettings?.server?.baseUrl ?? serverUrlRef.current).trim();
+      if (!activeServerUrl) {
+        setStatus("error");
+        statusRef.current = "error";
+        setError("Configure a TTS server URL in Read aloud settings first.");
+        return;
+      }
+
+      let list = sentencesRef.current.length > 0
+        ? sentencesRef.current
+        : refreshDocumentSentences();
+
+      const candidate = list[Math.min(Math.max(0, requestedIndex), Math.max(0, list.length - 1))];
+      if (candidate && !candidate.startNode.isConnected && !candidate.anchorElement?.isConnected) {
+        list = refreshDocumentSentences();
+      }
+
+      if (list.length === 0) {
+        setStatus("error");
+        statusRef.current = "error";
+        setError("No readable text found on this page.");
+        return;
+      }
+
+      const clampedIndex = Math.min(Math.max(0, requestedIndex), list.length - 1);
+      const sentence = list[clampedIndex];
+      const audio = ensureAudioElement();
+      if (!audio) {
+        setStatus("error");
+        statusRef.current = "error";
+        setError("Audio playback is unavailable in this browser.");
+        return;
+      }
+
+      const activeVoiceId = (overrideSettings?.voiceId ?? voiceIdRef.current).trim() || DEFAULT_TTS_VOICE_ID;
+      const activeModel = (overrideSettings?.model ?? modelRef.current).trim() || DEFAULT_TTS_MODEL;
+      const activeSpeed = overrideSettings?.speed ?? speedRef.current;
+      const runId = ++playRunIdRef.current;
+
+      stopAudioElement();
+      setError(null);
+      setCurrentIndex(clampedIndex);
+      currentIndexRef.current = clampedIndex;
+      setStatus("loading");
+      statusRef.current = "loading";
+
+      highlighterRef.current?.highlight(sentence, { scroll: true });
+
+      const key = speechCacheKey(
+        activeServerUrl,
+        activeModel,
+        activeVoiceId,
+        activeSpeed,
+        sentence.text,
+      );
+
+      void (async () => {
+        try {
+          const objectUrl = await fetchSentenceAudioUrl(
+            sentence.text,
+            activeVoiceId,
+            activeModel,
+            activeSpeed,
+            overrideSettings?.server,
+          );
+
+          if (playRunIdRef.current !== runId) return;
+
+          audio.src = objectUrl;
+          loadedAudioKeyRef.current = key;
+          activePlayingUrlRef.current = objectUrl;
+
+          audio.onended = () => {
+            if (playRunIdRef.current !== runId) return;
+            const latestList = sentencesRef.current;
+            const nextIndex = clampedIndex + 1;
+
+            if (nextIndex < latestList.length) {
+              const nextSentence = latestList[nextIndex];
+              const delayMs = computeTransitionPauseMs(
+                sentence.paragraphIndex,
+                nextSentence.paragraphIndex,
+                sentencePauseMsRef.current,
+                paragraphPauseMsRef.current,
+              );
+
+              if (delayMs > 0) {
+                clearPauseTimer();
+                pauseTimerRef.current = window.setTimeout(() => {
+                  pauseTimerRef.current = null;
+                  if (playRunIdRef.current !== runId) return;
+                  playAtIndex(nextIndex);
+                }, delayMs);
+              } else {
+                playAtIndex(nextIndex);
+              }
+            } else {
+              loadedAudioKeyRef.current = null;
+              activePlayingUrlRef.current = null;
+              setStatus("idle");
+              statusRef.current = "idle";
+              highlighterRef.current?.clear();
+            }
+          };
+
+          audio.onerror = () => {
+            if (playRunIdRef.current !== runId) return;
+            clearPauseTimer();
+            loadedAudioKeyRef.current = null;
+            activePlayingUrlRef.current = null;
+            setStatus("error");
+            statusRef.current = "error";
+            setError("Could not play the synthesized audio.");
+          };
+
+          await audio.play();
+          if (playRunIdRef.current !== runId) {
+            audio.pause();
+            return;
+          }
+
+          setStatus("playing");
+          statusRef.current = "playing";
+
+          // Prefetch the next sentence in the background for gapless transitions.
+          const nextSentence = sentencesRef.current[clampedIndex + 1];
+          if (nextSentence) {
+            void fetchSentenceAudioUrl(
+              nextSentence.text,
+              activeVoiceId,
+              activeModel,
+              activeSpeed,
+              overrideSettings?.server,
+            ).catch(() => {
+              // Ignore speculative prefetch failures; the live play step will surface errors if needed.
+            });
+          }
+        } catch (playError) {
+          if (playRunIdRef.current !== runId) return;
+          if (playError instanceof Error && playError.name === "AbortError") return;
+
+          clearPauseTimer();
+          loadedAudioKeyRef.current = null;
+          activePlayingUrlRef.current = null;
+          setStatus("error");
+          statusRef.current = "error";
+
+          const isNetworkError = playError instanceof TypeError;
+          setError(
+            isNetworkError
+              ? "Could not reach the TTS server. Check the server URL, API key, and connection."
+              : playError instanceof Error && playError.message
+                ? playError.message
+                : "Read aloud failed.",
+          );
+        }
+      })();
+    },
+    [
+      clearPauseTimer,
+      ensureAudioElement,
+      fetchSentenceAudioUrl,
+      refreshDocumentSentences,
+      stopAudioElement,
+    ],
+  );
+
+  const stop = useCallback(() => {
+    playRunIdRef.current += 1;
+    clearPauseTimer();
+    abortInFlightFetches();
+    stopAudioElement();
+    setStatus("idle");
+    statusRef.current = "idle";
+    setError(null);
+    highlighterRef.current?.clear();
+  }, [abortInFlightFetches, clearPauseTimer, stopAudioElement]);
+
+  const pause = useCallback(() => {
+    // If pausing during the silent gap between sentences/paragraphs, advance to
+    // the upcoming sentence and pause cleanly before it starts.
+    if (pauseTimerRef.current !== null) {
+      clearPauseTimer();
+      playRunIdRef.current += 1;
+      loadedAudioKeyRef.current = null;
+      const list = sentencesRef.current;
+      const nextIndex = Math.min(Math.max(0, list.length - 1), currentIndexRef.current + 1);
+      setCurrentIndex(nextIndex);
+      currentIndexRef.current = nextIndex;
+      if (list[nextIndex]) {
+        highlighterRef.current?.highlight(list[nextIndex], { scroll: true });
+      }
+      setStatus("paused");
+      statusRef.current = "paused";
+      return;
+    }
+
+    const audio = audioRef.current;
+    if (statusRef.current === "playing" && audio && !audio.paused) {
+      audio.pause();
+      setStatus("paused");
+      statusRef.current = "paused";
+      return;
+    }
+
+    if (statusRef.current === "loading") {
+      playRunIdRef.current += 1;
+      abortInFlightFetches();
+      loadedAudioKeyRef.current = null;
+      setStatus("paused");
+      statusRef.current = "paused";
+    }
+  }, [abortInFlightFetches, clearPauseTimer]);
+
+  const play = useCallback(
+    (startIndex?: number) => {
+      if (!host.document || !host.root) return;
+
+      if (!serverUrlRef.current.trim()) {
+        setStatus("error");
+        statusRef.current = "error";
+        setError("Configure a TTS server URL in Read aloud settings first.");
+        return;
+      }
+
+      let list = sentencesRef.current;
+      if (list.length === 0) {
+        list = refreshDocumentSentences({ pickStartPosition: startIndex === undefined });
+      }
+      if (list.length === 0) {
+        setStatus("error");
+        statusRef.current = "error";
+        setError("No readable text found on this page.");
+        return;
+      }
+
+      if (startIndex !== undefined) {
+        playAtIndex(startIndex);
+        return;
+      }
+
+      const idx = currentIndexRef.current;
+      const sentence = list[idx];
+      const audio = audioRef.current;
+      const expectedKey = sentence
+        ? speechCacheKey(
+            serverUrlRef.current,
+            modelRef.current,
+            voiceIdRef.current,
+            speedRef.current,
+            sentence.text,
+          )
+        : null;
+
+      if (
+        statusRef.current === "paused"
+        && audio
+        && audio.src
+        && expectedKey !== null
+        && loadedAudioKeyRef.current === expectedKey
+      ) {
+        setError(null);
+        highlighterRef.current?.highlight(sentence, { scroll: true });
+        void audio.play().then(
+          () => {
+            setStatus("playing");
+            statusRef.current = "playing";
+          },
+          () => {
+            playAtIndex(idx);
+          },
+        );
+        return;
+      }
+
+      playAtIndex(idx);
+    },
+    [host.document, host.root, playAtIndex, refreshDocumentSentences],
+  );
+
+  const togglePlayPause = useCallback(() => {
+    if (statusRef.current === "playing" || statusRef.current === "loading") {
+      pause();
+    } else {
+      play();
+    }
+  }, [pause, play]);
+
+  const next = useCallback(() => {
+    const list = sentencesRef.current;
+    if (list.length === 0) return;
+    clearPauseTimer();
+    const target = Math.min(list.length - 1, currentIndexRef.current + 1);
+    if (statusRef.current === "playing" || statusRef.current === "loading") {
+      playAtIndex(target);
+    } else {
+      loadedAudioKeyRef.current = null;
+      setCurrentIndex(target);
+      currentIndexRef.current = target;
+      setError(null);
+      highlighterRef.current?.highlight(list[target], { scroll: true });
+    }
+  }, [clearPauseTimer, playAtIndex]);
+
+  const previous = useCallback(() => {
+    const list = sentencesRef.current;
+    if (list.length === 0) return;
+    clearPauseTimer();
+    const target = Math.max(0, currentIndexRef.current - 1);
+    if (statusRef.current === "playing" || statusRef.current === "loading") {
+      playAtIndex(target);
+    } else {
+      loadedAudioKeyRef.current = null;
+      setCurrentIndex(target);
+      currentIndexRef.current = target;
+      setError(null);
+      highlighterRef.current?.highlight(list[target], { scroll: true });
+    }
+  }, [clearPauseTimer, playAtIndex]);
+
+  const jumpTo = useCallback(
+    (index: number) => {
+      const list = sentencesRef.current;
+      if (list.length === 0) return;
+      const target = Math.min(Math.max(0, index), list.length - 1);
+      playAtIndex(target);
+    },
+    [playAtIndex],
+  );
+
+  const openBar = useCallback(() => {
+    if (!host.document || !host.root) return;
+    setOpen(true);
+    setError(null);
+    refreshDocumentSentences({
+      pickStartPosition: statusRef.current === "idle",
+      highlightCurrent: true,
+    });
+    if (serverUrlRef.current.trim()) {
+      void loadVoices();
+    }
+  }, [host.document, host.root, loadVoices, refreshDocumentSentences]);
+
+  const close = useCallback(() => {
+    stop();
+    setOpen(false);
+  }, [stop]);
+
+  const toggleBar = useCallback(() => {
+    if (open) {
+      close();
+    } else {
+      openBar();
+    }
+  }, [close, open, openBar]);
+
+  const setVoice = useCallback(
+    (nextVoiceId: string, explicitModel?: string) => {
+      const trimmedVoice = nextVoiceId.trim();
+      const trimmedModel = explicitModel?.trim();
+
+      let nextVoice = trimmedVoice;
+      let nextModel = trimmedModel || modelRef.current;
+
+      if (voicesRef.current.length > 0 && trimmedVoice) {
+        const matched = trimmedModel
+          ? voicesRef.current.find(
+              (item) => item.id === trimmedVoice && item.model === trimmedModel,
+            )
+          : voicesRef.current.find((item) => item.id === trimmedVoice);
+        if (matched) {
+          nextVoice = matched.id;
+          nextModel = matched.model;
+        }
+      }
+
+      setVoiceIdState(nextVoice);
+      setModelState(nextModel);
+      voiceIdRef.current = nextVoice;
+      modelRef.current = nextModel;
+      writeStorage(VOICE_STORAGE_KEY, nextVoice);
+      writeStorage(MODEL_STORAGE_KEY, nextModel);
+
+      loadedAudioKeyRef.current = null;
+      if (nextVoice && (statusRef.current === "playing" || statusRef.current === "loading")) {
+        playAtIndex(currentIndexRef.current, {
+          voiceId: nextVoice,
+          model: nextModel,
+          speed: speedRef.current,
+        });
+      }
+    },
+    [playAtIndex],
+  );
+
+  const setModel = useCallback(
+    (nextModelValue: string) => {
+      const trimmed = nextModelValue.trim();
+      setModelState(trimmed);
+      modelRef.current = trimmed;
+      writeStorage(MODEL_STORAGE_KEY, trimmed);
+
+      loadedAudioKeyRef.current = null;
+      if (trimmed && (statusRef.current === "playing" || statusRef.current === "loading")) {
+        playAtIndex(currentIndexRef.current, {
+          voiceId: voiceIdRef.current,
+          model: trimmed,
+          speed: speedRef.current,
+        });
+      }
+    },
+    [playAtIndex],
+  );
+
+  const setSpeed = useCallback(
+    (nextSpeed: number) => {
+      const clamped = clampTtsSpeed(nextSpeed);
+      setSpeedState(clamped);
+      speedRef.current = clamped;
+      writeStorage(SPEED_STORAGE_KEY, String(clamped));
+
+      loadedAudioKeyRef.current = null;
+      if (statusRef.current === "playing" || statusRef.current === "loading") {
+        playAtIndex(currentIndexRef.current, {
+          voiceId: voiceIdRef.current,
+          model: modelRef.current,
+          speed: clamped,
+        });
+      }
+    },
+    [playAtIndex],
+  );
+
+  const setSentencePauseMs = useCallback((nextMs: number) => {
+    const clamped = clampTtsPauseMs(nextMs, DEFAULT_SENTENCE_PAUSE_MS);
+    setSentencePauseMsState(clamped);
+    sentencePauseMsRef.current = clamped;
+    writeStorage(SENTENCE_PAUSE_STORAGE_KEY, String(clamped));
+  }, []);
+
+  const setParagraphPauseMs = useCallback((nextMs: number) => {
+    const clamped = clampTtsPauseMs(nextMs, DEFAULT_PARAGRAPH_PAUSE_MS);
+    setParagraphPauseMsState(clamped);
+    paragraphPauseMsRef.current = clamped;
+    writeStorage(PARAGRAPH_PAUSE_STORAGE_KEY, String(clamped));
+  }, []);
+
+  const updateServerConfig = useCallback(
+    (nextBaseUrl: string, nextApiKey: string): UpdateTtsServerResult => {
+      const parsed = normalizeCustomTtsBaseUrl(nextBaseUrl);
+      if (!parsed.ok) {
+        return { ok: false, error: parsed.error };
+      }
+
+      const normalizedUrl = parsed.value;
+      const trimmedKey = nextApiKey.trim();
+
+      setServerUrlState(normalizedUrl);
+      setApiKeyState(trimmedKey);
+      serverUrlRef.current = normalizedUrl;
+      apiKeyRef.current = trimmedKey;
+
+      writeStorage(SERVER_URL_STORAGE_KEY, normalizedUrl);
+      writeStorage(API_KEY_STORAGE_KEY, trimmedKey);
+
+      voicesLoadedKeyRef.current = null;
+      setError(null);
+      setVoicesError(null);
+      clearAudioCache();
+
+      const nextServer: TtsServerConfig = {
+        baseUrl: normalizedUrl,
+        ...(trimmedKey ? { apiKey: trimmedKey } : {}),
+      };
+      void loadVoices({ force: true, serverOverride: nextServer });
+
+      if (statusRef.current === "playing" || statusRef.current === "loading") {
+        playAtIndex(currentIndexRef.current, { server: nextServer });
+      }
+
+      return { ok: true, baseUrl: normalizedUrl };
+    },
+    [clearAudioCache, loadVoices, playAtIndex],
+  );
+
+  const clearServerConfig = useCallback(() => {
+    stop();
+    clearAudioCache();
+    setServerUrlState("");
+    setApiKeyState("");
+    serverUrlRef.current = "";
+    apiKeyRef.current = "";
+    voicesLoadedKeyRef.current = null;
+    setVoices([]);
+    voicesRef.current = [];
+    setVoicesError(null);
+    writeStorage(SERVER_URL_STORAGE_KEY, "");
+    writeStorage(API_KEY_STORAGE_KEY, "");
+  }, [clearAudioCache, stop]);
+
+  // Manage iframe highlighter lifecycle and reset playback whenever the iframe document changes.
+  useEffect(() => {
+    highlighterRef.current?.dispose();
+    highlighterRef.current = null;
+
+    playRunIdRef.current += 1;
+    clearPauseTimer();
+    abortInFlightFetches();
+    stopAudioElement();
+    clearAudioCache();
+    setStatus("idle");
+    statusRef.current = "idle";
+    setError(null);
+    setSentences([]);
+    sentencesRef.current = [];
+    setCurrentIndex(0);
+    currentIndexRef.current = 0;
+
+    if (!host.document || !host.root) {
+      return;
+    }
+
+    const highlighter = createReadAloudHighlighter(host.document);
+    highlighterRef.current = highlighter;
+
+    return () => {
+      playRunIdRef.current += 1;
+      clearPauseTimer();
+      abortInFlightFetches();
+      stopAudioElement();
+      clearAudioCache();
+      if (highlighterRef.current === highlighter) {
+        highlighterRef.current = null;
+      }
+      highlighter.dispose();
+    };
+  }, [
+    abortInFlightFetches,
+    clearAudioCache,
+    clearPauseTimer,
+    host.document,
+    host.root,
+    stopAudioElement,
+  ]);
+
+  // If the Read Aloud bar is already open when a new frame document loads, re-extract sentences.
+  useEffect(() => {
+    if (!open || !host.document || !host.root) return;
+    refreshDocumentSentences({ pickStartPosition: true, highlightCurrent: true });
+    if (serverUrlRef.current.trim()) {
+      void loadVoices();
+    }
+  }, [host.document, host.root, loadVoices, open, refreshDocumentSentences]);
+
+  // When Read Aloud mode is open, double-clicking any sentence in the iframe
+  // immediately starts reading from that sentence instead of selecting text.
+  useEffect(() => {
+    if (!open || !host.document || !host.root) return;
+    const doc = host.document;
+
+    const handleMouseDown = (event: MouseEvent) => {
+      if (event.button !== 0 || event.detail < 2) return;
+      if (isInteractiveDoubleClickTarget(event.target)) return;
+      event.preventDefault();
+    };
+
+    const handleDoubleClick = (event: MouseEvent) => {
+      if (isInteractiveDoubleClickTarget(event.target)) return;
+
+      let list = sentencesRef.current;
+      if (
+        list.length === 0
+        || (list[0] && !list[0].startNode.isConnected && !list[0].anchorElement?.isConnected)
+      ) {
+        list = refreshDocumentSentences();
+      }
+      if (list.length === 0) return;
+
+      const idx = findSentenceIndexAtPoint(doc, list, event.clientX, event.clientY, event.target);
+      if (idx < 0) return;
+
+      event.preventDefault();
+      event.stopPropagation();
+
+      try {
+        (doc.defaultView?.getSelection?.() ?? doc.getSelection?.())?.removeAllRanges();
+      } catch {
+        // Ignore selection clearing errors on detached documents.
+      }
+
+      if (serverUrlRef.current.trim()) {
+        playAtIndex(idx);
+      } else {
+        setCurrentIndex(idx);
+        currentIndexRef.current = idx;
+        highlighterRef.current?.highlight(list[idx], { scroll: true });
+        setError("Configure a TTS server URL in Read aloud settings first.");
+      }
+    };
+
+    doc.addEventListener("mousedown", handleMouseDown, { capture: true });
+    doc.addEventListener("dblclick", handleDoubleClick, { capture: true });
+    return () => {
+      doc.removeEventListener("mousedown", handleMouseDown, { capture: true });
+      doc.removeEventListener("dblclick", handleDoubleClick, { capture: true });
+    };
+  }, [host.document, host.root, open, playAtIndex, refreshDocumentSentences]);
+
+  const available = Boolean(host.document && host.root);
+  const configured = Boolean(serverUrl.trim());
+
+  const sentenceItems = useMemo<readonly ReadAloudSentenceItem[]>(
+    () => sentences.map((sentence) => ({
+      index: sentence.index,
+      paragraphIndex: sentence.paragraphIndex,
+      text: sentence.text,
+    })),
+    [sentences],
+  );
+
+  const currentSentence = sentenceItems[currentIndex] ?? null;
+
+  return useMemo(
+    () => ({
+      open,
+      available,
+      configured,
+      status,
+      sentences: sentenceItems,
+      currentIndex,
+      currentSentence,
+      voices,
+      voicesLoading,
+      voicesError,
+      serverUrl,
+      apiKey,
+      voiceId,
+      model,
+      speed,
+      sentencePauseMs,
+      paragraphPauseMs,
+      error,
+      openBar,
+      toggleBar,
+      close,
+      play,
+      pause,
+      togglePlayPause,
+      stop,
+      next,
+      previous,
+      jumpTo,
+      setVoice,
+      setModel,
+      setSpeed,
+      setSentencePauseMs,
+      setParagraphPauseMs,
+      updateServerConfig,
+      clearServerConfig,
+      reloadVoices,
+    }),
+    [
+      apiKey,
+      available,
+      clearServerConfig,
+      close,
+      configured,
+      currentIndex,
+      currentSentence,
+      error,
+      jumpTo,
+      model,
+      next,
+      open,
+      openBar,
+      paragraphPauseMs,
+      pause,
+      play,
+      previous,
+      reloadVoices,
+      sentenceItems,
+      sentencePauseMs,
+      serverUrl,
+      setModel,
+      setParagraphPauseMs,
+      setSentencePauseMs,
+      setSpeed,
+      setVoice,
+      speed,
+      status,
+      stop,
+      toggleBar,
+      togglePlayPause,
+      updateServerConfig,
+      voiceId,
+      voices,
+      voicesError,
+      voicesLoading,
+    ],
+  );
+}
+
+export const readAloudPlugin = defineFramePlugin<ReadAloudPluginState>({
+  id: "read-aloud",
+  usePlugin: useReadAloudPlugin,
+});
+
+export function useReadAloud(): ReadAloudPluginState | undefined {
+  return useFramePlugin(readAloudPlugin);
+}
+
+export {
+  createReadAloudHighlighter,
+  createSentenceRange,
+  extractDocumentSentences,
+  findFirstVisibleSentenceIndex,
+  findSentenceIndexAtPoint,
+  findSentenceIndexForSelection,
+  READ_ALOUD_FALLBACK_ATTR,
+  READ_ALOUD_HIGHLIGHT_NAME,
+  READ_ALOUD_STYLE_ID,
+  scrollSentenceIntoView,
+  type ReadAloudHighlighter,
+  type ReadAloudSentence,
+} from "./dom.ts";
+
+export {
+  buildTtsEndpointUrl,
+  clampTtsPauseMs,
+  clampTtsSpeed,
+  computeTransitionPauseMs,
+  DEFAULT_PARAGRAPH_PAUSE_MS,
+  DEFAULT_SENTENCE_PAUSE_MS,
+  DEFAULT_TTS_MODEL,
+  DEFAULT_TTS_SPEED,
+  DEFAULT_TTS_VOICE_ID,
+  formatTtsVoiceLabel,
+  formatTtsVoiceName,
+  isLocalTtsBaseUrl,
+  MAX_SENTENCE_CHARS,
+  MAX_TTS_INPUT_CHARS,
+  MAX_TTS_PAUSE_MS,
+  MAX_TTS_SPEED,
+  MIN_TTS_PAUSE_MS,
+  MIN_TTS_SPEED,
+  normalizeCustomTtsBaseUrl,
+  normalizeTtsVoices,
+  parseServerConfig,
+  resolveVoiceSelection,
+  splitTextIntoSentences,
+  TTS_SPEED_OPTIONS,
+  validateTtsSpeechRequest,
+  type TextSentenceSpan,
+  type TtsBaseUrlResult,
+  type TtsServerConfig,
+  type TtsSpeechValidationResult,
+  type TtsVoice,
+  type ValidatedTtsSpeechRequest,
+} from "./tts.ts";

@@ -25,6 +25,7 @@ import {
   useOverlayDialog,
 } from "./overlay";
 import AnnotatorToolbar from "./AnnotatorToolbar";
+import { ReadAloudBar } from "./ReadAloudBar";
 import { TableOfContentsBar } from "./TableOfContentsBar";
 import SelectionToolbar from "./SelectionToolbar";
 import FocusedAnnotationToolbar from "./FocusedAnnotationToolbar";
@@ -192,6 +193,7 @@ function AnnotatorWorkspace(props: AnnotatorProps) {
             <OverlayRoot>
               <WorkspaceLayer>
                 <TableOfContentsBar />
+                <ReadAloudBar />
                 <AnnotatorToolbar />
               </WorkspaceLayer>
 
