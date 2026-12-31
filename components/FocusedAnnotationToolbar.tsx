@@ -16,7 +16,6 @@ import { Delete, Highlighter, Comment, Resize, Send } from "./icons";
 import { IconButton } from "./design-system/icon-button";
 import useMenuOnFocusStyles from "./styles/MenuOnFocus.styles";
 import AnnotationResizeHandles from "./AnnotationResizeHandles";
-import { FALLBACK_HIGHLIGHT_COLOR } from "@/src/core/domain/records";
 
 export default function FocusedAnnotationToolbar() {
   const { activeAnnotationId, setFocusedId } = useActiveAnnotationId();
@@ -51,7 +50,7 @@ function FocusedHighlightMenu({ activeAnnotationId, setFocusedId }: FocusedHighl
   const { session } = useFrameSession();
   const { annotations } = useAnnotationRecords();
   const { deleteAnnotation, updateAnnotation } = useAnnotationActions();
-  const { highlightColors, setCurrentHighlightColor } = useHighlightPalette();
+  const { highlightColors, setCurrentHighlightColor, resolveColorHex } = useHighlightPalette();
   const contextual = useOverlayContextualOptional();
   const overlayActions = useOverlayActionsOptional();
   const { isCoarsePointer } = useCoarsePointer();
@@ -114,11 +113,11 @@ function FocusedHighlightMenu({ activeAnnotationId, setFocusedId }: FocusedHighl
   const styles = useMenuOnFocusStyles(menuRef, anchorRect, isTextareaFocused, commentAnchor);
   const currentAnnotation = annotations.find((annotation) => annotation.id === activeAnnotationId);
 
-  const handleColorSelect = (id: string, newColor: string) => {
-    void updateAnnotation({ id, color: newColor });
+  const handleColorSelect = (id: string, newColorId: string) => {
+    void updateAnnotation({ id, color: newColorId });
 
     // Update current highlight color for future highlights
-    setCurrentHighlightColor(newColor);
+    setCurrentHighlightColor(newColorId);
 
     // Close color picker and menu
     setFallbackSubmenu('none');
@@ -218,7 +217,7 @@ function FocusedHighlightMenu({ activeAnnotationId, setFocusedId }: FocusedHighl
                 onClick={handleChangeStyle}
                 title="Change highlight color"
               >
-                <span style={styles.highlightIcon(currentAnnotation?.color || highlightColors[0]?.color || FALLBACK_HIGHLIGHT_COLOR)}>
+                <span style={styles.highlightIcon(resolveColorHex(currentAnnotation?.color))}>
                   <Highlighter size={18} aria-hidden="true" />
                 </span>
               </IconButton>
@@ -263,8 +262,8 @@ function FocusedHighlightMenu({ activeAnnotationId, setFocusedId }: FocusedHighl
           {showColorPicker && (
             <ColorPicker
               colors={highlightColors}
-              currentColor={annotations.find(a => a.id === activeAnnotationId)?.color}
-              onColorSelect={(color) => handleColorSelect(activeAnnotationId, color)}
+              currentColor={currentAnnotation?.color}
+              onColorSelect={(colorId) => handleColorSelect(activeAnnotationId, colorId)}
               onClose={closeColorPicker}
               anchorRect={colorPickerAnchor}
             />

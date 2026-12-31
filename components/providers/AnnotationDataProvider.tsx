@@ -15,6 +15,7 @@ import { useDatabase, useLiveQuery } from "../../lib/sync";
 import {
   annotationFromRow,
   pageNoteFromRow,
+  resolveHighlightColorHex,
   selectLatestPageNote,
 } from "../../src/core/domain/records";
 import {
@@ -26,6 +27,7 @@ import {
   upsertPageNote,
 } from "../../src/sync/syncWrites";
 import { FrameSessionProvider } from "./FrameSessionProvider";
+import { useHighlightPaletteOptional } from "./HighlightColorProvider";
 
 export type AnnotationUpdate = {
   readonly id: string;
@@ -62,6 +64,7 @@ export type AnnotationDataProviderProps = {
 };
 
 const EMPTY_ANNOTATIONS: Annotation[] = [];
+const EMPTY_HIGHLIGHT_COLORS: HighlightColor[] = [];
 
 const AnnotationRecordsContext = createContext<AnnotationRecords | null>(null);
 const AnnotationActionsContext = createContext<AnnotationActions | null>(null);
@@ -74,6 +77,18 @@ export function AnnotationDataProvider({
   session,
 }: AnnotationDataProviderProps) {
   const db = useDatabase();
+  const palette = useHighlightPaletteOptional();
+  const highlightColors = palette?.highlightColors ?? EMPTY_HIGHLIGHT_COLORS;
+  const resolveColorHex = useCallback(
+    (colorRef: string | null | undefined) =>
+      resolveHighlightColorHex(colorRef, highlightColors),
+    [highlightColors],
+  );
+  const resolveColorHexRef = useRef(resolveColorHex);
+  useEffect(() => {
+    resolveColorHexRef.current = resolveColorHex;
+  }, [resolveColorHex]);
+
   const liveAnnotations = useLiveQuery((q) =>
     q.from("Annotation").select().where("page", "=", pageId),
   );
@@ -130,12 +145,21 @@ export function AnnotationDataProvider({
     startedForDocumentRef.current = targetDocument;
     const generation = ++matchingGeneration.current;
 
-    void session.applyAnnotations(annotations).finally(() => {
-      if (matchingGeneration.current === generation) {
-        setMatchedDocument(targetDocument);
-      }
-    });
+    void session
+      .applyAnnotations(annotations, (color) => resolveColorHexRef.current(color))
+      .finally(() => {
+        if (matchingGeneration.current === generation) {
+          setMatchedDocument(targetDocument);
+        }
+      });
   }, [annotations, liveAnnotations.complete, liveAnnotations.status, session]);
+
+  useEffect(() => {
+    if (!initialMatchingComplete) return;
+    for (const annotation of annotations) {
+      session.updateHighlightColor(annotation.id, resolveColorHex(annotation.color));
+    }
+  }, [annotations, initialMatchingComplete, resolveColorHex, session]);
 
   const contentSession = useMemo<AnnotationSession>(
     () => ({
@@ -192,7 +216,9 @@ export function AnnotationDataProvider({
     async (params: AnnotationUpdate) => {
       const { id, comment, color, text, html, position } = params;
 
-      if (color !== undefined) session.updateHighlightColor(id, color);
+      if (color !== undefined) {
+        session.updateHighlightColor(id, resolveColorHexRef.current(color));
+      }
 
       try {
         await updateAnnotationRecord(db, id, {

@@ -11,14 +11,19 @@ import EmptyState from "./EmptyState";
 import {
   useAnnotationActionsOptional,
   useAnnotationRecordsOptional,
+  useHighlightPaletteOptional,
 } from "./providers";
+import { resolveHighlightColorHex } from "../src/core/domain/records";
 import { sanitizeAnnotationHtml } from "../src/core/utils/sanitizeHtml";
 import styles from "./styles/AnnotationList.styles";
+
+const EMPTY_HIGHLIGHT_COLORS: readonly HighlightColor[] = [];
 
 type AnnotationListProps = {
   scrollToAnnotation?: (id: string) => void;
   mode?: "compact" | "card";
   annotations?: Annotation[];
+  highlightColors?: readonly HighlightColor[];
   onDeleteAnnotation?: (id: string) => void;
   onUpdateComment?: (id: string, comment: string) => void;
   editingComment?: { annotationId: string; comment: string } | null;
@@ -64,6 +69,7 @@ export default function AnnotationList({
   scrollToAnnotation,
   mode = "compact",
   annotations: annotationsProp,
+  highlightColors: highlightColorsProp,
   onDeleteAnnotation,
   onUpdateComment,
   editingComment,
@@ -73,7 +79,10 @@ export default function AnnotationList({
 }: AnnotationListProps) {
   const annotationRecords = useAnnotationRecordsOptional();
   const annotationActions = useAnnotationActionsOptional();
+  const highlightPalette = useHighlightPaletteOptional();
   const annotations = annotationsProp ?? annotationRecords?.annotations ?? [];
+  const highlightColors =
+    highlightColorsProp ?? highlightPalette?.highlightColors ?? EMPTY_HIGHLIGHT_COLORS;
   const [commentDraft, setCommentDraft] = useState("");
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
   const commentTextareaRef = useRef<HTMLTextAreaElement>(null);
@@ -163,6 +172,7 @@ export default function AnnotationList({
             const isActive = hoveredId === annotation.id || activeAnnotationId === annotation.id;
             const excerpt = annotationExcerpt(annotation);
             const preview = annotationPreview(annotation);
+            const resolvedColor = resolveHighlightColorHex(annotation.color, highlightColors);
 
             if (mode === "compact") {
               return (
@@ -186,7 +196,7 @@ export default function AnnotationList({
                       title={scrollToAnnotation ? "Locate highlight on page" : undefined}
                       aria-label={scrollToAnnotation ? `Locate highlight: ${excerpt}` : undefined}
                     >
-                      <span aria-hidden="true" style={styles.colorIndicator(annotation.color)} />
+                      <span aria-hidden="true" style={styles.colorIndicator(resolvedColor)} />
                       <span style={styles.annotationCopy}>
                         <span style={styles.highlightLabel}>Highlight</span>
                         <span style={styles.excerpt}>
@@ -263,11 +273,11 @@ export default function AnnotationList({
                 }}
               >
                 <div style={styles.cardHeader}>
-                  <span style={styles.cardMarker(annotation.color)} aria-hidden="true" />
+                  <span style={styles.cardMarker(resolvedColor)} aria-hidden="true" />
                   <span style={styles.cardEyebrow}>Saved highlight</span>
                 </div>
 
-                <blockquote style={styles.annotationText(annotation.color)}>
+                <blockquote style={styles.annotationText(resolvedColor)}>
                   {preview.allowHtml ? (
                     <Latex allowHtml>{preview.content}</Latex>
                   ) : (

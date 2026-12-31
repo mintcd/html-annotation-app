@@ -8,7 +8,10 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { FALLBACK_HIGHLIGHT_COLOR } from "../../src/core/domain/records";
+import {
+  FALLBACK_HIGHLIGHT_COLOR_ID,
+  resolveHighlightColorHex,
+} from "../../src/core/domain/records";
 import {
   useHighlightColorsQuery,
   useSeedDefaultHighlightColors,
@@ -16,8 +19,11 @@ import {
 
 export type HighlightPaletteContextValue = {
   readonly highlightColors: HighlightColor[];
+  readonly highlightColorsComplete: boolean;
+  readonly currentHighlightColorId: string;
   readonly currentHighlightColor: string;
-  readonly setCurrentHighlightColor: (color: string) => void;
+  readonly setCurrentHighlightColor: (colorId: string) => void;
+  readonly resolveColorHex: (colorRef: string | null | undefined) => string;
 };
 
 const HighlightPaletteContext = createContext<HighlightPaletteContextValue | null>(null);
@@ -33,27 +39,53 @@ function HighlightColorSeeder() {
 }
 
 export function HighlightColorProvider({ children }: { readonly children: ReactNode }) {
-  const { data: highlightColors } = useHighlightColorsQuery();
-  const [selectedColor, setSelectedColor] = useState<string | null>(null);
+  const { data: highlightColors, complete: highlightColorsComplete } = useHighlightColorsQuery();
+  const [selectedColorId, setSelectedColorId] = useState<string | null>(null);
 
-  const currentHighlightColor = useMemo(() => {
-    if (selectedColor && highlightColors.some((entry) => entry.color === selectedColor)) {
-      return selectedColor;
+  const currentHighlightColorId = useMemo(() => {
+    if (selectedColorId && highlightColors.some((entry) => entry.id === selectedColorId)) {
+      return selectedColorId;
     }
-    return highlightColors[0]?.color ?? selectedColor ?? FALLBACK_HIGHLIGHT_COLOR;
-  }, [highlightColors, selectedColor]);
+    return (
+      highlightColors.find((entry) => entry.id === FALLBACK_HIGHLIGHT_COLOR_ID)?.id
+      ?? highlightColors[0]?.id
+      ?? selectedColorId
+      ?? FALLBACK_HIGHLIGHT_COLOR_ID
+    );
+  }, [highlightColors, selectedColorId]);
 
-  const setCurrentHighlightColor = useCallback((color: string) => {
-    setSelectedColor(color);
+  const resolveColorHex = useCallback(
+    (colorRef: string | null | undefined) =>
+      resolveHighlightColorHex(colorRef, highlightColors),
+    [highlightColors],
+  );
+
+  const currentHighlightColor = useMemo(
+    () => resolveColorHex(currentHighlightColorId),
+    [currentHighlightColorId, resolveColorHex],
+  );
+
+  const setCurrentHighlightColor = useCallback((colorId: string) => {
+    setSelectedColorId(colorId);
   }, []);
 
   const value = useMemo<HighlightPaletteContextValue>(
     () => ({
       highlightColors,
+      highlightColorsComplete,
+      currentHighlightColorId,
       currentHighlightColor,
       setCurrentHighlightColor,
+      resolveColorHex,
     }),
-    [currentHighlightColor, highlightColors, setCurrentHighlightColor],
+    [
+      currentHighlightColor,
+      currentHighlightColorId,
+      highlightColors,
+      highlightColorsComplete,
+      resolveColorHex,
+      setCurrentHighlightColor,
+    ],
   );
 
   return (

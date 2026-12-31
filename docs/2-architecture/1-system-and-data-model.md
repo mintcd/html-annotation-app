@@ -91,19 +91,20 @@ erDiagram
     Website ||--o{ SiteCookie : "website -> Website"
     Website ||--o{ Page : "website -> Website"
     Page ||--o{ Annotation : "page -> Page"
+    HighlightColor ||--o{ Annotation : "color -> HighlightColor"
     Page ||--o{ PageNote : "page -> Page"
 ```
 
 ### Synchronized entities ([sync.config.ts](../../sync.config.ts))
 
-| Entity (`app_<Entity>`) | Record `id` convention                   | Arrows (all non-null)                                                                                                                                             | Foreign keys (D1 deferred)                  |
-| ----------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| `Website`               | Route-safe site slug (`siteIdForOrigin`) | `origin: String`, `title: String` (`""` when empty), `createdAt: String`, `updatedAt: String`                                                                     | —                                           |
-| `Page`                  | UUID                                     | `website: 'Website'`, `url: String`, `title: String`, `createdAt: String`, `updatedAt: String`                                                                    | `(scope, website) → app_Website(scope, id)` |
-| `Annotation`            | UUID                                     | `page: 'Page'`, `exact: String`, `prefix: String`, `suffix: String`, `html: String`, `color: String`, `comment: String`, `createdAt: String`, `updatedAt: String` | `(scope, page) → app_Page(scope, id)`       |
-| `PageNote`              | UUID                                     | `page: 'Page'`, `content: String`, `format: String` (`"plain_text"`), `createdAt: String`, `updatedAt: String`                                                    | `(scope, page) → app_Page(scope, id)`       |
-| `HighlightColor`        | UUID                                     | `hex_code: String`, `semantics: String` (seeds `#87ceeb` Reference, `#90ee90` Confirmed, `#ff6b6b` Concern, `#d3d3d3` Follow-up when empty)                      | -                                           |
-| `SiteCookie`            | Matches `Website` slug                   | `website: 'Website'`, `cookie: String`, `updatedAt: String`                                                                                                       | `(scope, website) → app_Website(scope, id)` |
+| Entity (`app_<Entity>`) | Record `id` convention                   | Arrows (all non-null)                                                                                                                                                   | Foreign keys (D1 deferred)                                                                      |
+| ----------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `Website`               | Route-safe site slug (`siteIdForOrigin`) | `origin: String`, `title: String` (`""` when empty), `createdAt: String`, `updatedAt: String`                                                                           | -                                                                                               |
+| `Page`                  | UUID                                     | `website: 'Website'`, `url: String`, `title: String`, `createdAt: String`, `updatedAt: String`                                                                          | `(scope, website) → app_Website(scope, id)`                                                     |
+| `Annotation`            | UUID                                     | `page: 'Page'`, `exact: String`, `prefix: String`, `suffix: String`, `html: String`, `color: 'HighlightColor'`, `comment: String`, `createdAt: String`, `updatedAt: String` | `(scope, page) → app_Page(scope, id)`, `(scope, color) → app_HighlightColor(scope, id)`         |
+| `PageNote`              | UUID                                     | `page: 'Page'`, `content: String`, `format: String` (`"plain_text"`), `createdAt: String`, `updatedAt: String`                                                          | `(scope, page) → app_Page(scope, id)`                                                           |
+| `HighlightColor`        | UUID                                     | `hex_code: String`, `semantics: String` (seeds `#87ceeb` Reference, `#90ee90` Confirmed, `#ff6b6b` Concern, `#d3d3d3` Follow-up when empty)                            | -                                                                                               |
+| `SiteCookie`            | Matches `Website` slug                   | `website: 'Website'`, `cookie: String`, `updatedAt: String`                                                                                                             | `(scope, website) → app_Website(scope, id)`                                                     |
 
 ### Authentication table ([migrations/0008_users.sql](../../migrations/0008_users.sql))
 

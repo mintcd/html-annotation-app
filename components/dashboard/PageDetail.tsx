@@ -22,6 +22,7 @@ import { formatUpdatedAt, getPageLocation } from "./utils";
 
 type PageDetailProps = {
   page: AnnotationPage;
+  highlightColors?: readonly HighlightColor[];
   deleting: boolean;
   isOffline: boolean;
   offlineBusy: boolean;
@@ -40,6 +41,7 @@ type PageDetailProps = {
 
 export default function PageDetail({
   page,
+  highlightColors,
   deleting,
   isOffline,
   offlineBusy,
@@ -257,6 +259,7 @@ export default function PageDetail({
           <AnnotationList
             mode="card"
             annotations={page.annotations}
+            highlightColors={highlightColors}
             onDeleteAnnotation={(id: string) => onDeleteAnnotation(page.url, id)}
             editingComment={editingComment?.pageUrl === page.url
               ? { annotationId: editingComment.annotationId, comment: editingComment.comment }

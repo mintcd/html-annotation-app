@@ -2,8 +2,9 @@ import { normalizeUrl } from "../utils/url.ts";
 
 export const PAGE_NOTE_FORMAT = "plain_text";
 export const FALLBACK_HIGHLIGHT_COLOR = "#87ceeb";
+export const FALLBACK_HIGHLIGHT_COLOR_ID = "00000000-0000-4000-8000-00000087ceeb";
 export const INITIAL_HIGHLIGHT_COLORS: readonly HighlightColor[] = [
-  { id: "00000000-0000-4000-8000-00000087ceeb", color: "#87ceeb", semantics: "Reference" },
+  { id: FALLBACK_HIGHLIGHT_COLOR_ID, color: "#87ceeb", semantics: "Reference" },
   { id: "00000000-0000-4000-8000-00000090ee90", color: "#90ee90", semantics: "Confirmed" },
   { id: "00000000-0000-4000-8000-000000ff6b6b", color: "#ff6b6b", semantics: "Concern" },
   { id: "00000000-0000-4000-8000-000000d3d3d3", color: "#d3d3d3", semantics: "Follow-up" },
@@ -111,6 +112,78 @@ export function highlightColorIdForHex(hexCode: string): string {
   return `00000000-0000-4000-8000-000000${normalized.slice(1)}`;
 }
 
+export function resolveHighlightColor(
+  colorRef: string | null | undefined,
+  highlightColors: readonly HighlightColor[],
+): HighlightColor | undefined {
+  const raw = colorRef?.trim();
+  if (!raw) return undefined;
+
+  const byId = highlightColors.find((entry) => entry.id === raw);
+  if (byId) return byId;
+
+  const normalizedHex = normalizeHexColor(raw);
+  if (normalizedHex) {
+    return highlightColors.find((entry) => entry.color === normalizedHex);
+  }
+
+  return undefined;
+}
+
+export function resolveHighlightColorHex(
+  colorRef: string | null | undefined,
+  highlightColors: readonly HighlightColor[],
+  fallback = FALLBACK_HIGHLIGHT_COLOR,
+): string {
+  const matched = resolveHighlightColor(colorRef, highlightColors);
+  if (matched) return matched.color;
+
+  const normalizedHex = colorRef ? normalizeHexColor(colorRef) : null;
+  if (normalizedHex) return normalizedHex;
+
+  const defaultEntry =
+    highlightColors.find((entry) => entry.id === FALLBACK_HIGHLIGHT_COLOR_ID)
+    ?? highlightColors[0];
+  return defaultEntry?.color ?? fallback;
+}
+
+export type HighlightColorDeletePlan = {
+  readonly colorId: string;
+  readonly replacementColorId: string;
+  readonly annotationIds: readonly string[];
+};
+
+/**
+ * Pure plan describing how to delete a HighlightColor safely under D1 deferred
+ * foreign keys by reassigning referencing annotations to a surviving color in
+ * the same transaction. Returns null when deleting the last remaining color.
+ */
+export function buildHighlightColorDeletePlan(
+  colorId: string,
+  highlightColors: readonly Pick<HighlightColor, "id">[],
+  annotations: readonly Pick<Annotation, "id" | "color">[],
+  preferredReplacementId?: string,
+): HighlightColorDeletePlan | null {
+  const remaining = highlightColors.filter((entry) => entry.id !== colorId);
+  if (remaining.length === 0) return null;
+
+  const replacement =
+    (preferredReplacementId
+      ? remaining.find((entry) => entry.id === preferredReplacementId)
+      : undefined)
+    ?? remaining.find((entry) => entry.id === FALLBACK_HIGHLIGHT_COLOR_ID)
+    ?? remaining[0];
+  if (!replacement) return null;
+
+  return {
+    colorId,
+    replacementColorId: replacement.id,
+    annotationIds: annotations
+      .filter((annotation) => annotation.color === colorId)
+      .map((annotation) => annotation.id),
+  };
+}
+
 export function validateHighlightColorInput(
   input: HighlightColorInput,
 ):
@@ -184,7 +257,7 @@ export function annotationFromRow(row: EntityRowLike<AnnotationValues>): Annotat
     page_id: row.values.page,
     text: exact,
     html: row.values.html || null,
-    color: row.values.color || FALLBACK_HIGHLIGHT_COLOR,
+    color: row.values.color || FALLBACK_HIGHLIGHT_COLOR_ID,
     comment: row.values.comment || null,
     created_at: row.values.createdAt,
     updated_at: row.values.updatedAt,

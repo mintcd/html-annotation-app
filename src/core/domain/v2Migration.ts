@@ -1,6 +1,7 @@
 import { normalizeUrl } from "../utils/url.ts";
 import {
   FALLBACK_HIGHLIGHT_COLOR,
+  INITIAL_HIGHLIGHT_COLORS,
   PAGE_NOTE_FORMAT,
   highlightColorIdForHex,
   normalizeHexColor,
@@ -204,6 +205,37 @@ export function planV2ToV3Migration(
       return undefined;
     };
 
+    const highlightColorsMap = new Map<string, HighlightColorValues>();
+    for (const row of snapshot.highlightColors) {
+      if (row.stream_id !== scope) continue;
+      const color = normalizeHexColor(row.color);
+      if (!color) {
+        warnings.push({
+          scope,
+          entity: "HighlightColor",
+          id: row.color,
+          reason: `Invalid hex color "${row.color}".`,
+        });
+        continue;
+      }
+      highlightColorsMap.set(color, {
+        hex_code: color,
+        semantics: row.semantics.trim() || color,
+      });
+    }
+
+    const ensureHighlightColorId = (rawColor: string | null | undefined): string => {
+      const normalizedColor = normalizeHexColor(rawColor ?? "") ?? FALLBACK_HIGHLIGHT_COLOR;
+      if (!highlightColorsMap.has(normalizedColor)) {
+        const preset = INITIAL_HIGHLIGHT_COLORS.find((item) => item.color === normalizedColor);
+        highlightColorsMap.set(normalizedColor, {
+          hex_code: normalizedColor,
+          semantics: preset?.semantics ?? normalizedColor,
+        });
+      }
+      return highlightColorIdForHex(normalizedColor);
+    };
+
     const annotations: { id: string; values: AnnotationValues }[] = [];
     for (const row of snapshot.annotations) {
       if (row.stream_id !== scope) continue;
@@ -225,7 +257,7 @@ export function planV2ToV3Migration(
           prefix: row.prefix ?? "",
           suffix: row.suffix ?? "",
           html: row.html ?? "",
-          color: row.color || FALLBACK_HIGHLIGHT_COLOR,
+          color: ensureHighlightColorId(row.color),
           comment: row.comment ?? "",
           createdAt: row.created_at || fallbackNow,
           updatedAt: row.updated_at || row.created_at || fallbackNow,
@@ -255,25 +287,6 @@ export function planV2ToV3Migration(
           createdAt: row.created_at || fallbackNow,
           updatedAt: row.updated_at || row.created_at || fallbackNow,
         },
-      });
-    }
-
-    const highlightColorsMap = new Map<string, HighlightColorValues>();
-    for (const row of snapshot.highlightColors) {
-      if (row.stream_id !== scope) continue;
-      const color = normalizeHexColor(row.color);
-      if (!color) {
-        warnings.push({
-          scope,
-          entity: "HighlightColor",
-          id: row.color,
-          reason: `Invalid hex color "${row.color}".`,
-        });
-        continue;
-      }
-      highlightColorsMap.set(color, {
-        hex_code: color,
-        semantics: row.semantics.trim() || color,
       });
     }
 

@@ -5,6 +5,7 @@ import {
   useAnnotationActions,
   useAnnotationRecords,
   useFrameSession,
+  useHighlightPaletteOptional,
 } from './providers';
 import {
   useOverlayActionsOptional,
@@ -13,6 +14,7 @@ import {
 import { Save, Times } from './icons';
 import { Button } from './design-system/button';
 import { useCoarsePointer } from '../src/hooks';
+import { resolveHighlightColorHex } from '../src/core/domain/records';
 import sticksStyles from './styles/Sticks.styles';
 import {
   cleanHtml,
@@ -237,6 +239,7 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
   const { session } = useFrameSession();
   const { annotations } = useAnnotationRecords();
   const { updateAnnotation } = useAnnotationActions();
+  const palette = useHighlightPaletteOptional();
   const contextual = useOverlayContextualOptional();
   const overlayActions = useOverlayActionsOptional();
   const showHighlight = overlayActions?.showHighlight;
@@ -251,6 +254,7 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
   const [hiddenOnScroll, setHiddenOnScroll] = useState(false);
   const [nativeSelectionReady, setNativeSelectionReady] = useState(false);
   const annotationsRef = useRef(annotations);
+  const highlightColorsRef = useRef<readonly HighlightColor[]>(palette?.highlightColors ?? []);
   const pendingRangeRef = useRef<Range | null>(null);
   const dragRef = useRef<DragState | null>(null);
   const userSelectSnapshotRef = useRef<UserSelectSnapshot | null>(null);
@@ -266,6 +270,10 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
   useEffect(() => {
     annotationsRef.current = annotations;
   }, [annotations]);
+
+  useEffect(() => {
+    highlightColorsRef.current = palette?.highlightColors ?? [];
+  }, [palette?.highlightColors]);
 
   const currentRange = useCallback((): Range | null => {
     const root = session.root;
@@ -417,7 +425,11 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
       const cleanRange = reconstructed.range;
       position = reconstructed.resolvedPosition ?? position;
       html = cleanHtml(convertRangeToHtml(cleanRange)).html;
-      highlightRange(cleanRange, annotation.color, annotationId);
+      highlightRange(
+        cleanRange,
+        resolveHighlightColorHex(annotation.color, highlightColorsRef.current),
+        annotationId,
+      );
       updatedRange = getHighlightRange(root.ownerDocument, annotationId);
       if (!updatedRange) throw new Error('The resized range could not be highlighted');
     } catch (error) {
@@ -427,7 +439,11 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
       if (previousPosition) {
         try {
           const rollback = getRange(root, previousPosition).range;
-          highlightRange(rollback, annotation.color, annotationId);
+          highlightRange(
+            rollback,
+            resolveHighlightColorHex(annotation.color, highlightColorsRef.current),
+            annotationId,
+          );
         } catch {
           // There is no safe DOM rollback left; persistence is intentionally
           // skipped so a reload can reconstruct the last saved annotation.
@@ -475,7 +491,14 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
         removeHighlight(latestRoot, annotationId);
         const restored = getRange(latestRoot, previousPosition).range;
         const latestAnnotation = annotationsRef.current.find(({ id }) => id === annotationId);
-        highlightRange(restored, latestAnnotation?.color ?? annotation.color, annotationId);
+        highlightRange(
+          restored,
+          resolveHighlightColorHex(
+            latestAnnotation?.color ?? annotation.color,
+            highlightColorsRef.current,
+          ),
+          annotationId,
+        );
         annotationsRef.current = annotationsRef.current.map((item) => item.id === annotationId
           ? {
             ...item,

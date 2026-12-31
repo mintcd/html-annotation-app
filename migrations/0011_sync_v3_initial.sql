@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS "app_Annotation" (
   "createdAt" TEXT NOT NULL,
   "updatedAt" TEXT NOT NULL,
   PRIMARY KEY ("scope", "id"),
-  FOREIGN KEY ("scope", "page") REFERENCES "app_Page" ("scope", "id") DEFERRABLE INITIALLY DEFERRED
+  FOREIGN KEY ("scope", "page") REFERENCES "app_Page" ("scope", "id") DEFERRABLE INITIALLY DEFERRED,
+  FOREIGN KEY ("scope", "color") REFERENCES "app_HighlightColor" ("scope", "id") DEFERRABLE INITIALLY DEFERRED
 );
 
 CREATE TABLE IF NOT EXISTS "app_PageNote" (

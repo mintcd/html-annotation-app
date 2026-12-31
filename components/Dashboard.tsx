@@ -710,6 +710,7 @@ function AuthenticatedDashboard() {
         {selectedPage ? (
           <PageDetail
             page={selectedPage}
+            highlightColors={highlightColors.data}
             deleting={deletingPages.has(selectedPage.url)}
             isOffline={offlinePageUrls.has(normalizeUrl(selectedPage.url))}
             offlineBusy={togglingOfflineUrls.has(normalizeUrl(selectedPage.url))}

@@ -184,13 +184,13 @@ function AnnotatorWorkspace(props: AnnotatorProps) {
       />
 
       <AnnotatorPluginBridge baseHost={baseHost} plugins={plugins}>
-        <AnnotationDataProvider
-          initialAnnotations={initialAnnotations}
-          pageId={pageId}
-          pageUrl={pageUrl}
-          session={session}
-        >
-          <HighlightColorProvider>
+        <HighlightColorProvider>
+          <AnnotationDataProvider
+            initialAnnotations={initialAnnotations}
+            pageId={pageId}
+            pageUrl={pageUrl}
+            session={session}
+          >
             <OverlayRoot>
               <WorkspaceLayer>
                 <TableOfContentsBar />
@@ -214,8 +214,8 @@ function AnnotatorWorkspace(props: AnnotatorProps) {
                 <PasteHtmlDialog />
               </DialogLayer>
             </OverlayRoot>
-          </HighlightColorProvider>
-        </AnnotationDataProvider>
+          </AnnotationDataProvider>
+        </HighlightColorProvider>
       </AnnotatorPluginBridge>
     </>
   );

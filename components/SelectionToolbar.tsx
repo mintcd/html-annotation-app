@@ -53,7 +53,7 @@ export function useAnnotationSelection(menuRef: React.RefObject<HTMLElement | nu
   const { isMobile } = useMobile();
   const { session } = useFrameSession();
   const { addAnnotation } = useAnnotationActions();
-  const { currentHighlightColor } = useHighlightPalette();
+  const { currentHighlightColorId, resolveColorHex } = useHighlightPalette();
   const contextual = useOverlayContextualOptional();
   const overlayActions = useOverlayActionsOptional();
   const contextualRef = useRef(contextual);
@@ -192,7 +192,7 @@ export function useAnnotationSelection(menuRef: React.RefObject<HTMLElement | nu
     const annotation = await addAnnotation({
       text,
       html,
-      color: currentHighlightColor,
+      color: currentHighlightColorId,
       position,
     }).catch(() => null);
     if (!annotation) {
@@ -200,7 +200,7 @@ export function useAnnotationSelection(menuRef: React.RefObject<HTMLElement | nu
       return;
     }
 
-    highlightRange(range, currentHighlightColor, annotation.id);
+    highlightRange(range, resolveColorHex(annotation.color), annotation.id);
     updateRange(null);
   };
 

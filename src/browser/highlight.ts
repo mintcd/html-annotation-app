@@ -73,6 +73,7 @@ export type AnnotationHighlightResult = {
 
 type ApplyAnnotationHighlightOptions = {
   readonly logFailures?: boolean;
+  readonly resolveColor?: (color: string) => string;
 };
 
 /**
@@ -90,6 +91,7 @@ export function applyAnnotationHighlights(
     return { matched: [], failed: [], anchorRepairs: [] };
   }
   const logFailures = options.logFailures ?? true;
+  const resolveColor = options.resolveColor ?? ((color: string) => color || "#ffff00");
 
   let textIndex: ReturnType<typeof createTextIndex>;
   try {
@@ -139,7 +141,7 @@ export function applyAnnotationHighlights(
     highlightRangesBatch(
       prepared.map((item) => ({
         range: item.range,
-        color: item.ann.color || "#ffff00",
+        color: resolveColor(item.ann.color),
         id: item.ann.id,
       })),
     );
@@ -152,7 +154,7 @@ export function applyAnnotationHighlights(
         highlightRangesBatch([
           {
             range: item.range,
-            color: item.ann.color || "#ffff00",
+            color: resolveColor(item.ann.color),
             id: item.ann.id,
           },
         ]);

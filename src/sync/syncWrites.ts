@@ -5,10 +5,12 @@ import type { WriteResult } from "@mintcd/sync-engine/database";
 import type { AppSchema } from "../../sync.config.ts";
 import { normalizeUrl } from "../core/utils/url.ts";
 import {
+  FALLBACK_HIGHLIGHT_COLOR_ID,
   INITIAL_HIGHLIGHT_COLORS,
   annotationFromRow,
   buildAnnotationPatch,
   buildAnnotationValues,
+  buildHighlightColorDeletePlan,
   buildPageNoteValues,
   buildPageValues,
   buildWebsiteValues,
@@ -165,18 +167,53 @@ export async function createAnnotation(
 ): Promise<Annotation> {
   const now = syncTimestamp();
   const id = input.id ?? crypto.randomUUID();
+  let colorId = input.color;
+  let presetToSeed: HighlightColor | undefined;
+
+  const paletteQuery = await db.from("HighlightColor").select().exec();
+  if (paletteQuery.complete) {
+    const existingColor = paletteQuery.rows.find((row) => row.id === colorId);
+    if (!existingColor) {
+      if (paletteQuery.rows.length > 0) {
+        const fallbackRow =
+          paletteQuery.rows.find((row) => row.id === FALLBACK_HIGHLIGHT_COLOR_ID)
+          ?? paletteQuery.rows[0];
+        colorId = fallbackRow.id;
+      } else {
+        presetToSeed =
+          INITIAL_HIGHLIGHT_COLORS.find((item) => item.id === colorId)
+          ?? INITIAL_HIGHLIGHT_COLORS[0];
+        colorId = presetToSeed.id;
+      }
+    }
+  }
+
   const values = buildAnnotationValues({
     pageId: input.pageId,
     text: input.text,
     html: input.html,
-    color: input.color,
+    color: colorId,
     comment: input.comment,
     createdAt: input.createdAt ?? now,
     updatedAt: input.updatedAt ?? now,
     position: input.position,
   });
-  const result = await db.from("Annotation").insert(id, values).exec();
-  assertWriteOk(result, "create annotation");
+
+  if (presetToSeed) {
+    const seededColor = presetToSeed;
+    const result = await db.transaction((tx) => {
+      tx.from("HighlightColor").insert(seededColor.id, {
+        hex_code: seededColor.color,
+        semantics: seededColor.semantics,
+      });
+      tx.from("Annotation").insert(id, values);
+    });
+    assertWriteOk(result, "create annotation");
+  } else {
+    const result = await db.from("Annotation").insert(id, values).exec();
+    assertWriteOk(result, "create annotation");
+  }
+
   return annotationFromRow({ id, values });
 }
 
@@ -307,8 +344,30 @@ export async function upsertHighlightColor(
 export async function deleteHighlightColor(
   db: AppDatabase,
   id: string,
+  replacementColorId?: string,
 ): Promise<void> {
-  const result = await db.from("HighlightColor").delete().whereId(id).exec();
+  const colorsQuery = await db.from("HighlightColor").select().exec();
+  const annotationsQuery = await db.from("Annotation").select().where("color", "=", id).exec();
+  if (!colorsQuery.complete || !annotationsQuery.complete) {
+    throw new Error("Annotations are still syncing. Try deleting this color again in a moment.");
+  }
+
+  const plan = buildHighlightColorDeletePlan(
+    id,
+    colorsQuery.rows.map((row) => ({ id: row.id })),
+    annotationsQuery.rows.map((row) => ({ id: row.id, color: row.values.color })),
+    replacementColorId,
+  );
+  if (!plan) {
+    throw new Error("Keep at least one highlight color.");
+  }
+
+  const result = await db.transaction((tx) => {
+    for (const annotationId of plan.annotationIds) {
+      tx.from("Annotation").update({ color: plan.replacementColorId }).whereId(annotationId);
+    }
+    tx.from("HighlightColor").delete().whereId(plan.colorId);
+  });
   assertWriteOk(result, "delete highlight color");
 }
 

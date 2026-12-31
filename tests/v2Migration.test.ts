@@ -6,9 +6,16 @@ import { Miniflare } from "miniflare";
 import { createDatabase } from "@mintcd/sync-engine/database";
 import { D1RemoteStorage, type D1DatabaseLike } from "@mintcd/sync-engine/storage";
 import { schema } from "../sync.config.ts";
-import { highlightColorIdForHex } from "../src/core/domain/records.ts";
+import {
+  FALLBACK_HIGHLIGHT_COLOR_ID,
+  highlightColorIdForHex,
+} from "../src/core/domain/records.ts";
 import { planV2ToV3Migration } from "../src/core/domain/v2Migration.ts";
-import { deleteHighlightColor, upsertHighlightColor } from "../src/sync/syncWrites.ts";
+import {
+  createAnnotation,
+  deleteHighlightColor,
+  upsertHighlightColor,
+} from "../src/sync/syncWrites.ts";
 import { renderV3SeedSql } from "../scripts/migrate-v2-to-v3.mjs";
 
 test("plans v2->v3 migration resolving URL-keyed annotations/notes, missing websites, and orphans", () => {
@@ -90,11 +97,16 @@ test("plans v2->v3 migration resolving URL-keyed annotations/notes, missing webs
   assert.equal(scope.websites.some((w) => w.id === "docs-other-dev"), true);
   assert.equal(scope.annotations.length, 1);
   assert.equal(scope.annotations[0].values.page, "page-1");
+  assert.equal(scope.annotations[0].values.color, highlightColorIdForHex("#87ceeb"));
   assert.equal(scope.annotations[0].values.comment, "");
   assert.equal(scope.pageNotes[0].values.page, "page-1");
-  assert.equal(scope.highlightColors[0].id, highlightColorIdForHex("#aabbcc"));
-  assert.equal(scope.highlightColors[0].values.hex_code, "#aabbcc");
-  assert.equal(scope.highlightColors[0].values.semantics, "Reference");
+  const customColor = scope.highlightColors.find((row) => row.values.hex_code === "#aabbcc");
+  const synthesizedColor = scope.highlightColors.find((row) => row.values.hex_code === "#87ceeb");
+  assert.ok(customColor);
+  assert.equal(customColor.id, highlightColorIdForHex("#aabbcc"));
+  assert.equal(customColor.values.semantics, "Reference");
+  assert.ok(synthesizedColor);
+  assert.equal(synthesizedColor.id, FALLBACK_HIGHLIGHT_COLOR_ID);
   assert.equal(plan.warnings.length, 1);
   assert.equal(plan.warnings[0].id, "ann-orphan");
 });
@@ -196,6 +208,7 @@ test("generated v3 seed SQL satisfies D1 foreign keys and bootstraps via D1Remot
     });
     assert.equal(annSnap.rows.length, 1);
     assert.equal(annSnap.rows[0].values.page, "page-1");
+    assert.equal(annSnap.rows[0].values.color, highlightColorIdForHex("#90ee90"));
 
     const colorSnap = await storage.snapshotPage("user:alice", {
       id: "s-colors",
@@ -241,10 +254,13 @@ test("0012_highlight_color_hex_code migrates hex ids to UUIDs, forces resync, an
       path.resolve("migrations/0011_sync_v3_initial.sql"),
       "utf8",
     );
-    const oldInitSql = initSql.replace(
-      '  "hex_code" TEXT NOT NULL,\n',
-      "",
-    );
+    const oldInitSql = initSql
+      .replace('  "hex_code" TEXT NOT NULL,\n', "")
+      .replace(
+        '  FOREIGN KEY ("scope", "page") REFERENCES "app_Page" ("scope", "id") DEFERRABLE INITIALLY DEFERRED,\n'
+        + '  FOREIGN KEY ("scope", "color") REFERENCES "app_HighlightColor" ("scope", "id") DEFERRABLE INITIALLY DEFERRED',
+        '  FOREIGN KEY ("scope", "page") REFERENCES "app_Page" ("scope", "id") DEFERRABLE INITIALLY DEFERRED',
+      );
     await db.exec("PRAGMA foreign_keys = ON;");
     for (const stmt of oldInitSql
       .split(";")
@@ -340,6 +356,170 @@ test("0012_highlight_color_hex_code migrates hex ids to UUIDs, forces resync, an
     const remaining = await aliceDb.from("HighlightColor").select().exec();
     assert.equal(remaining.rows.length, 2);
     assert.equal(remaining.rows.some((row) => row.id === created.id), false);
+  } finally {
+    await mf.dispose();
+  }
+});
+
+test("0013_annotation_color_ref migrates annotation colors to HighlightColor FKs, forces resync, and supports safe color deletion", async () => {
+  const mf = new Miniflare({
+    cf: false,
+    telemetry: { enabled: false },
+    workers: [
+      {
+        config: {
+          name: "annotation-color-ref-migration-test",
+          compatibilityDate: "2026-10-01",
+          manifest: {
+            mainModule: "index.mjs",
+            modules: {
+              "index.mjs": {
+                type: "esm",
+                contents: "export default { fetch() { return new Response('ok'); } };",
+              },
+            },
+          },
+          env: { DB: { type: "d1", id: "DB" } },
+        },
+      },
+    ],
+  });
+
+  try {
+    const db = await mf.getD1Database("DB");
+    const initSql = fs.readFileSync(
+      path.resolve("migrations/0011_sync_v3_initial.sql"),
+      "utf8",
+    );
+    const pre0013InitSql = initSql.replace(
+      '  FOREIGN KEY ("scope", "page") REFERENCES "app_Page" ("scope", "id") DEFERRABLE INITIALLY DEFERRED,\n'
+      + '  FOREIGN KEY ("scope", "color") REFERENCES "app_HighlightColor" ("scope", "id") DEFERRABLE INITIALLY DEFERRED',
+      '  FOREIGN KEY ("scope", "page") REFERENCES "app_Page" ("scope", "id") DEFERRABLE INITIALLY DEFERRED',
+    );
+    await db.exec("PRAGMA foreign_keys = ON;");
+    for (const stmt of pre0013InitSql
+      .split(";")
+      .map((s) => s.trim())
+      .filter(Boolean)) {
+      await db.prepare(stmt).run();
+    }
+
+    const greenId = highlightColorIdForHex("#90ee90");
+
+    // Seed pre-0013 state:
+    // - user:alice edited #87ceeb -> #112233, leaving old hex annotations unmatched,
+    //   kept #90ee90 unchanged, and already has one annotation pointing to greenId.
+    // - user:bob has an annotation with no HighlightColor rows at all.
+    await db.prepare(`INSERT INTO "sync_state" ("scope", "lastSeq", "minRetainedSeq") VALUES ('user:alice', 4, 2)`).run();
+    await db.prepare(`INSERT INTO "sync_state" ("scope", "lastSeq", "minRetainedSeq") VALUES ('user:bob', 1, 1)`).run();
+    await db.prepare(`INSERT INTO "sync_log" ("scope", "seq", "origin", "originSeq", "txId", "digest") VALUES ('user:alice', 4, 'tab-1', 1, 'tx-4', X'01')`).run();
+    await db.prepare(`INSERT INTO "sync_change" ("scope", "seq", "position", "entity", "id", "kind", "beforePayload", "afterPayload") VALUES ('user:alice', 4, 0, 'Annotation', 'ann-broken', 'insert', NULL, X'01')`).run();
+
+    await db.prepare(`INSERT INTO "app_Website" ("scope", "id", "_rev", "origin", "title", "createdAt", "updatedAt") VALUES ('user:alice', 'example-com', 1, 'https://example.com', 'Example', '2026-01-01', '2026-01-01')`).run();
+    await db.prepare(`INSERT INTO "app_Page" ("scope", "id", "_rev", "website", "url", "title", "createdAt", "updatedAt") VALUES ('user:alice', 'page-1', 1, 'example-com', 'https://example.com/a', 'A', '2026-01-01', '2026-01-01')`).run();
+    await db.prepare(`INSERT INTO "app_HighlightColor" ("scope", "id", "_rev", "hex_code", "semantics") VALUES ('user:alice', '${FALLBACK_HIGHLIGHT_COLOR_ID}', 3, '#112233', 'Reference')`).run();
+    await db.prepare(`INSERT INTO "app_HighlightColor" ("scope", "id", "_rev", "hex_code", "semantics") VALUES ('user:alice', '${greenId}', 3, '#90ee90', 'Confirmed')`).run();
+    await db.prepare(`INSERT INTO "app_Annotation" ("scope", "id", "_rev", "page", "exact", "prefix", "suffix", "html", "color", "comment", "createdAt", "updatedAt") VALUES ('user:alice', 'ann-broken', 2, 'page-1', 'old hex', '', '', '', '#87ceeb', '', '2026-01-01', '2026-01-01')`).run();
+    await db.prepare(`INSERT INTO "app_Annotation" ("scope", "id", "_rev", "page", "exact", "prefix", "suffix", "html", "color", "comment", "createdAt", "updatedAt") VALUES ('user:alice', 'ann-matching-hex', 2, 'page-1', 'matching hex', '', '', '', '#90EE90', '', '2026-01-01', '2026-01-01')`).run();
+    await db.prepare(`INSERT INTO "app_Annotation" ("scope", "id", "_rev", "page", "exact", "prefix", "suffix", "html", "color", "comment", "createdAt", "updatedAt") VALUES ('user:alice', 'ann-existing-id', 2, 'page-1', 'existing id', '', '', '', '${greenId}', '', '2026-01-01', '2026-01-01')`).run();
+
+    await db.prepare(`INSERT INTO "app_Website" ("scope", "id", "_rev", "origin", "title", "createdAt", "updatedAt") VALUES ('user:bob', 'example-org', 1, 'https://example.org', 'Org', '2026-01-01', '2026-01-01')`).run();
+    await db.prepare(`INSERT INTO "app_Page" ("scope", "id", "_rev", "website", "url", "title", "createdAt", "updatedAt") VALUES ('user:bob', 'page-bob', 1, 'example-org', 'https://example.org/b', 'B', '2026-01-01', '2026-01-01')`).run();
+    await db.prepare(`INSERT INTO "app_Annotation" ("scope", "id", "_rev", "page", "exact", "prefix", "suffix", "html", "color", "comment", "createdAt", "updatedAt") VALUES ('user:bob', 'ann-bob', 1, 'page-bob', 'no palette yet', '', '', '', '#ff6b6b', '', '2026-01-01', '2026-01-01')`).run();
+
+    const migrationSql = fs.readFileSync(
+      path.resolve("migrations/0013_annotation_color_ref.sql"),
+      "utf8",
+    );
+    for (const stmt of migrationSql
+      .split(";")
+      .map((s) => s.trim())
+      .filter(Boolean)) {
+      await db.prepare(stmt).run();
+    }
+
+    const storage = new D1RemoteStorage(db as unknown as D1DatabaseLike, schema);
+
+    // Pre-migration clients must resync from snapshot.
+    const pull = await storage.pullDeltas(
+      "user:alice",
+      [{ id: "s-ann", coverageMode: "fullEntity", entity: "Annotation" }],
+      4,
+    );
+    assert.equal(pull.resyncRequired, true);
+
+    const aliceAnns = await storage.snapshotPage("user:alice", {
+      id: "s-ann",
+      coverageMode: "fullEntity",
+      entity: "Annotation",
+    });
+    assert.equal(aliceAnns.snapshotSeq, 5);
+    assert.equal(
+      aliceAnns.rows.find((row) => row.id === "ann-broken")?.values.color,
+      FALLBACK_HIGHLIGHT_COLOR_ID,
+    );
+    assert.equal(
+      aliceAnns.rows.find((row) => row.id === "ann-matching-hex")?.values.color,
+      greenId,
+    );
+    assert.equal(
+      aliceAnns.rows.find((row) => row.id === "ann-existing-id")?.values.color,
+      greenId,
+    );
+
+    const bobAnns = await storage.snapshotPage("user:bob", {
+      id: "s-ann-bob",
+      coverageMode: "fullEntity",
+      entity: "Annotation",
+    });
+    assert.equal(bobAnns.snapshotSeq, 2);
+    assert.equal(bobAnns.rows[0].values.color, FALLBACK_HIGHLIGHT_COLOR_ID);
+
+    // D1 deferred FK must reject inserting an annotation referencing a missing HighlightColor.
+    const aliceDb = createDatabase(schema, storage.driver("user:alice"));
+    const badInsert = await aliceDb
+      .from("Annotation")
+      .insert("ann-invalid-fk", {
+        page: "page-1",
+        exact: "bad",
+        prefix: "",
+        suffix: "",
+        html: "",
+        color: "nonexistent-color-id",
+        comment: "",
+        createdAt: "2026-01-02",
+        updatedAt: "2026-01-02",
+      })
+      .exec();
+    assert.equal(badInsert.ok, false);
+
+    // createAnnotation safely falls back to a surviving color when given a stale color ID.
+    const createdAnn = await createAnnotation(aliceDb, {
+      id: "ann-created",
+      pageId: "page-1",
+      text: "fresh",
+      color: "stale-color-id",
+      position: { version: 1, start: 0, end: 5, exact: "fresh", prefix: "", suffix: "" },
+    });
+    assert.equal(createdAnn.color, FALLBACK_HIGHLIGHT_COLOR_ID);
+
+    // Deleting a HighlightColor referenced by annotations atomically reassigns them first.
+    await deleteHighlightColor(aliceDb, greenId);
+    const remainingColors = await aliceDb.from("HighlightColor").select().exec();
+    assert.equal(remainingColors.rows.length, 1);
+    assert.equal(remainingColors.rows[0].id, FALLBACK_HIGHLIGHT_COLOR_ID);
+
+    const afterDeleteAnns = await aliceDb.from("Annotation").select().exec();
+    assert.equal(afterDeleteAnns.rows.length, 4);
+    for (const row of afterDeleteAnns.rows) {
+      assert.equal(row.values.color, FALLBACK_HIGHLIGHT_COLOR_ID);
+    }
+
+    // Cannot delete the last remaining highlight color.
+    await assert.rejects(
+      () => deleteHighlightColor(aliceDb, FALLBACK_HIGHLIGHT_COLOR_ID),
+      /Keep at least one highlight color\./,
+    );
   } finally {
     await mf.dispose();
   }

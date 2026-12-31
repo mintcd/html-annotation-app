@@ -1,4 +1,4 @@
-export const TEXT_ANCHOR_CONTEXT_LENGTH = 48;
+export const TEXT_ANCHOR_CONTEXT_LENGTH = 48; // Maximum number of characters to store in prefix/suffix for context verification
 export const INVISIBLE_TEXT_RE = /[\u00ad\u200b\u200c\u2060\ufeff]/gu;
 
 const CONTEXT_WINDOW_SLACK = 8;

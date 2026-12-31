@@ -21,7 +21,7 @@ export const schema = defineSchema({
     prefix: Type.String,
     suffix: Type.String,
     html: Type.String,
-    color: Type.String,
+    color: 'HighlightColor',
     comment: Type.String,
     createdAt: Type.String,
     updatedAt: Type.String,

@@ -127,8 +127,10 @@ test("v3 D1 pushes, disjoint field patches, atomic page deletion, pull, and snap
     const budgeted = createBudgetedD1(rawDb);
     const scope = "user:alice";
     const now = "2026-12-30T12:00:00.000Z";
+    const blueColorId = "00000000-0000-4000-8000-00000087ceeb";
+    const greenColorId = "00000000-0000-4000-8000-00000090ee90";
 
-    // 1. Atomic Website + Page + Annotation + PageNote push
+    // 1. Atomic Website + Page + HighlightColor + Annotation + PageNote push
     budgeted.reset();
     const tx1 = createPendingTransaction({
       meta: { scope, origin: "tab-1", originSeq: 1, txId: "tx-seed" },
@@ -137,6 +139,18 @@ test("v3 D1 pushes, disjoint field patches, atomic page deletion, pull, and snap
         { kind: "absent", entity: "Page", id: "p1" },
       ],
       effects: [
+        {
+          kind: "insert",
+          entity: "HighlightColor",
+          id: blueColorId,
+          values: { hex_code: "#87ceeb", semantics: "Reference" },
+        },
+        {
+          kind: "insert",
+          entity: "HighlightColor",
+          id: greenColorId,
+          values: { hex_code: "#90ee90", semantics: "Confirmed" },
+        },
         {
           kind: "insert",
           entity: "Website",
@@ -159,7 +173,7 @@ test("v3 D1 pushes, disjoint field patches, atomic page deletion, pull, and snap
             prefix: "",
             suffix: "",
             html: "",
-            color: "#87ceeb",
+            color: blueColorId,
             comment: "",
             createdAt: now,
             updatedAt: now,
@@ -190,8 +204,8 @@ test("v3 D1 pushes, disjoint field patches, atomic page deletion, pull, and snap
     });
     const txColor = createPendingTransaction({
       meta: { scope, origin: "tab-2", originSeq: 1, txId: "tx-color" },
-      guards: [{ kind: "fieldEquals", entity: "Annotation", id: "a1", arrow: "color", value: "#87ceeb" }],
-      effects: [{ kind: "patch", entity: "Annotation", id: "a1", values: { color: "#90ee90" } }],
+      guards: [{ kind: "fieldEquals", entity: "Annotation", id: "a1", arrow: "color", value: blueColorId }],
+      effects: [{ kind: "patch", entity: "Annotation", id: "a1", values: { color: greenColorId } }],
     });
     const push2 = (await sendSyncOp(budgeted.db, {
       kind: "push",
@@ -211,7 +225,7 @@ test("v3 D1 pushes, disjoint field patches, atomic page deletion, pull, and snap
     const serverDb = createDatabase(schema, new D1RemoteStorage(rawDb, schema).driver(scope));
     const merged = (await serverDb.from("Annotation").select().whereId("a1").exec()).rows[0];
     assert.equal(merged.values.comment, "from tab 1");
-    assert.equal(merged.values.color, "#90ee90");
+    assert.equal(merged.values.color, greenColorId);
 
     // 3. Snapshot + pull under 50-call budget
     budgeted.reset();

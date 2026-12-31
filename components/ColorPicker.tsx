@@ -1,6 +1,7 @@
 "use client";
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useHotkey, useMobile } from "../src/hooks";
+import { resolveHighlightColor } from "../src/core/domain/records";
 import colorPickerStyles from "./styles/ColorPicker.styles";
 import { useFrameSessionOptional } from "./providers";
 
@@ -31,10 +32,14 @@ export default function ColorPicker({
   anchorId,
 }: ColorPickerProps) {
   const { isMobile, viewportInfo } = useMobile();
-  const [activeColor, setActiveColor] = useState<string | null>(null);
+  const [activeColorId, setActiveColorId] = useState<string | null>(null);
   const colorButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const previouslyFocused = useRef<HTMLElement | null>(null);
   const frameSession = useFrameSessionOptional();
+  const selectedColorId = useMemo(
+    () => resolveHighlightColor(currentColor, colors)?.id ?? currentColor,
+    [colors, currentColor],
+  );
 
   const computedAnchorRect = useMemo(() => {
     if (!anchorId) return anchorRect ?? null;
@@ -43,14 +48,14 @@ export default function ColorPicker({
 
   useEffect(() => {
     previouslyFocused.current = document.activeElement as HTMLElement | null;
-    const selectedIndex = Math.max(0, colors.findIndex((color) => color.color === currentColor));
+    const selectedIndex = Math.max(0, colors.findIndex((color) => color.id === selectedColorId));
     const frame = window.requestAnimationFrame(() => colorButtonRefs.current[selectedIndex]?.focus());
 
     return () => {
       window.cancelAnimationFrame(frame);
       if (previouslyFocused.current?.isConnected) previouslyFocused.current.focus();
     };
-  }, [currentColor, colors]);
+  }, [selectedColorId, colors]);
 
   useHotkey((e) => e.key === 'Escape', onClose);
 
@@ -103,7 +108,7 @@ export default function ColorPicker({
         ) : (
           <div role="radiogroup" aria-label="Highlight colors" style={colorPickerStyles.colorGrid}>
             {colors.map((color, index) => {
-              const isSelected = currentColor === color.color;
+              const isSelected = selectedColorId === color.id;
               const semantics = color.semantics.trim() || color.color;
               return (
                 <button
@@ -112,15 +117,15 @@ export default function ColorPicker({
                   type="button"
                   role="radio"
                   aria-checked={isSelected}
-                  tabIndex={isSelected || (!currentColor && index === 0) ? 0 : -1}
-                  onClick={() => onColorSelect(color.color)}
+                  tabIndex={isSelected || (!selectedColorId && index === 0) ? 0 : -1}
+                  onClick={() => onColorSelect(color.id)}
                   onKeyDown={(event) => handleColorKeyDown(event, index)}
-                  onPointerEnter={() => setActiveColor(color.color)}
-                  onPointerLeave={() => setActiveColor(null)}
-                  onFocus={() => setActiveColor(color.color)}
-                  onBlur={() => setActiveColor(null)}
+                  onPointerEnter={() => setActiveColorId(color.id)}
+                  onPointerLeave={() => setActiveColorId(null)}
+                  onFocus={() => setActiveColorId(color.id)}
+                  onBlur={() => setActiveColorId(null)}
                   title={`${semantics} (${color.color})`}
-                  style={colorPickerStyles.colorButton(color.color, isSelected, activeColor === color.color, isMobile)}
+                  style={colorPickerStyles.colorButton(color.color, isSelected, activeColorId === color.id, isMobile)}
                   aria-label={`${semantics}${isSelected ? ', selected' : ''}`}
                 >
                   {isSelected && <span style={colorPickerStyles.checkmark} aria-hidden="true">✓</span>}

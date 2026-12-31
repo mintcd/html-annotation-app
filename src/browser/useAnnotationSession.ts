@@ -63,7 +63,10 @@ export type AnnotationSession = {
   reloadFrame: () => Promise<void>;
   openInAnnotator: (href: string) => Promise<void>;
   openOriginal: (href: string) => void;
-  applyAnnotations: (annotations: Annotation[]) => Promise<void>;
+  applyAnnotations: (
+    annotations: Annotation[],
+    resolveColor?: (color: string) => string,
+  ) => Promise<void>;
   removeHighlight: (id: string) => void;
   updateHighlightColor: (id: string, color: string) => void;
   scrollToHighlight: (id: string) => void;
@@ -490,7 +493,7 @@ export function useAnnotationSession({
   );
 
   const applyAnnotations = useCallback(
-    async (annotations: Annotation[]) => {
+    async (annotations: Annotation[], resolveColor?: (color: string) => string) => {
       const root = activeRoot;
       if (!root) return;
       const contentRoot = root;
@@ -536,6 +539,7 @@ export function useAnnotationSession({
 
       const initialResult = applyAnnotationHighlights(annotations, contentRoot, {
         logFailures: false,
+        resolveColor,
       });
       persistAnchorRepairs(initialResult.anchorRepairs);
       lastFailures = initialResult.failed;
@@ -581,6 +585,7 @@ export function useAnnotationSession({
 
         const result = applyAnnotationHighlights(pendingAnnotations, contentRoot, {
           logFailures: false,
+          resolveColor,
         });
         persistAnchorRepairs(result.anchorRepairs);
         lastFailures = result.failed;
