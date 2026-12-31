@@ -68,6 +68,7 @@ type PageLibraryProps = {
   sortBy: LibrarySortBy;
   groupBy: LibraryGroupBy;
   viewMode: LibraryViewMode;
+  collapsedGroups: ReadonlySet<string>;
   offlineOnly: boolean;
   hasNoteOnly: boolean;
   selectedColorIds: readonly string[];
@@ -91,6 +92,7 @@ type PageLibraryProps = {
   onSortByChange: (value: LibrarySortBy) => void;
   onGroupByChange: (value: LibraryGroupBy) => void;
   onViewModeChange: (value: LibraryViewMode) => void;
+  onToggleGroupCollapsed: (groupKey: string) => void;
   onToggleOfflineOnly: () => void;
   onToggleHasNoteOnly: () => void;
   onToggleColorFilter: (colorId: string) => void;
@@ -111,6 +113,7 @@ export default function PageLibrary({
   sortBy,
   groupBy,
   viewMode,
+  collapsedGroups,
   offlineOnly,
   hasNoteOnly,
   selectedColorIds,
@@ -134,6 +137,7 @@ export default function PageLibrary({
   onSortByChange,
   onGroupByChange,
   onViewModeChange,
+  onToggleGroupCollapsed,
   onToggleOfflineOnly,
   onToggleHasNoteOnly,
   onToggleColorFilter,
@@ -153,7 +157,6 @@ export default function PageLibrary({
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [failedLogoSrcs, setFailedLogoSrcs] = useState<Set<string>>(new Set());
-  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
 
   const settingsWindowRef = useRef<HTMLDivElement>(null);
   useClickOutside(settingsWindowRef as RefObject<HTMLDivElement>, () => setSettingsOpen(false));
@@ -170,15 +173,6 @@ export default function PageLibrary({
 
   const markLogoFailed = (src: string) => {
     setFailedLogoSrcs((previous) => new Set(previous).add(src));
-  };
-
-  const toggleGroupCollapsed = (groupKey: string) => {
-    setCollapsedGroups((previous) => {
-      const next = new Set(previous);
-      if (next.has(groupKey)) next.delete(groupKey);
-      else next.add(groupKey);
-      return next;
-    });
   };
 
   const activeGroupLabel =
@@ -485,7 +479,7 @@ export default function PageLibrary({
                     <button
                       type="button"
                       className="dashboard-site-heading-button"
-                      onClick={() => toggleGroupCollapsed(group.key)}
+                      onClick={() => onToggleGroupCollapsed(group.key)}
                       aria-expanded={!isCollapsed}
                     >
                       <span className="dashboard-site-label">

@@ -278,14 +278,27 @@ function AuthenticatedDashboard() {
   const [sortBy, setSortBy] = useState<LibrarySortBy>(initialPreferences.sortBy);
   const [groupBy, setGroupBy] = useState<LibraryGroupBy>(initialPreferences.groupBy);
   const [viewMode, setViewMode] = useState<LibraryViewMode>(initialPreferences.viewMode);
+  const [collapsedGroupKeys, setCollapsedGroupKeys] = useState<string[]>(
+    () => [...initialPreferences.collapsedGroupKeys],
+  );
   const [offlineOnly, setOfflineOnly] = useState(false);
   const [hasNoteOnly, setHasNoteOnly] = useState(false);
   const [selectedColorIds, setSelectedColorIds] = useState<string[]>([]);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
+  const collapsedGroups = useMemo(() => new Set(collapsedGroupKeys), [collapsedGroupKeys]);
+
+  const toggleGroupCollapsed = (groupKey: string) => {
+    setCollapsedGroupKeys((previous) =>
+      previous.includes(groupKey)
+        ? previous.filter((key) => key !== groupKey)
+        : [...previous, groupKey],
+    );
+  };
+
   useEffect(() => {
-    writeDashboardPreferences({ sortBy, groupBy, viewMode });
-  }, [groupBy, sortBy, viewMode]);
+    writeDashboardPreferences({ sortBy, groupBy, viewMode, collapsedGroupKeys });
+  }, [collapsedGroupKeys, groupBy, sortBy, viewMode]);
 
   useEffect(() => {
     const interval = window.setInterval(() => setNowMs(Date.now()), 60_000);
@@ -795,6 +808,7 @@ function AuthenticatedDashboard() {
             sortBy={sortBy}
             groupBy={groupBy}
             viewMode={viewMode}
+            collapsedGroups={collapsedGroups}
             offlineOnly={offlineOnly}
             hasNoteOnly={hasNoteOnly}
             selectedColorIds={activeColorIds}
@@ -818,6 +832,7 @@ function AuthenticatedDashboard() {
             onSortByChange={setSortBy}
             onGroupByChange={setGroupBy}
             onViewModeChange={setViewMode}
+            onToggleGroupCollapsed={toggleGroupCollapsed}
             onToggleOfflineOnly={() => setOfflineOnly((value) => !value)}
             onToggleHasNoteOnly={() => setHasNoteOnly((value) => !value)}
             onToggleColorFilter={toggleColorFilter}

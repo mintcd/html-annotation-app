@@ -20,4 +20,5 @@ export type DashboardPreferences = {
   readonly sortBy: LibrarySortBy;
   readonly groupBy: LibraryGroupBy;
   readonly viewMode: LibraryViewMode;
+  readonly collapsedGroupKeys: readonly string[];
 };

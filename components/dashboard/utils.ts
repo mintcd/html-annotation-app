@@ -11,6 +11,7 @@ const DEFAULT_PREFERENCES: DashboardPreferences = {
   sortBy: "latestUpdate",
   groupBy: "website",
   viewMode: "grid",
+  collapsedGroupKeys: [],
 };
 
 const VALID_SORT_BY = new Set<LibrarySortBy>([
@@ -44,7 +45,16 @@ export function readDashboardPreferences(): DashboardPreferences {
     const viewMode = VALID_VIEW_MODE.has(parsed.viewMode as LibraryViewMode)
       ? (parsed.viewMode as LibraryViewMode)
       : DEFAULT_PREFERENCES.viewMode;
-    return { sortBy, groupBy, viewMode };
+    const collapsedGroupKeys = Array.isArray(parsed.collapsedGroupKeys)
+      ? Array.from(
+        new Set(
+          parsed.collapsedGroupKeys.filter(
+            (key): key is string => typeof key === "string" && key.length > 0,
+          ),
+        ),
+      )
+      : DEFAULT_PREFERENCES.collapsedGroupKeys;
+    return { sortBy, groupBy, viewMode, collapsedGroupKeys };
   } catch {
     return DEFAULT_PREFERENCES;
   }
