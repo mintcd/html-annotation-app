@@ -2,6 +2,7 @@
 
 import { useMemo, type ReactNode } from "react";
 import { useAnnotationSession } from "../src/browser/useAnnotationSession";
+import { annotatorRouteUrlForPage } from "../src/core/frame/cacheScope";
 import {
   DEFAULT_FRAME_PLUGINS,
   FramePluginProvider,
@@ -137,6 +138,8 @@ function AnnotatorWorkspace(props: AnnotatorProps) {
       error,
       errorKind,
       pageUrl,
+      frameUrl: iframeUrl,
+      routeUrl: annotatorRouteUrlForPage(frameSiteId, pageUrl),
       frameStorage: {
         siteId: frameSiteId,
         path: frameStoragePath,
@@ -154,6 +157,7 @@ function AnnotatorWorkspace(props: AnnotatorProps) {
       error,
       errorKind,
       pageUrl,
+      iframeUrl,
       frameSiteId,
       frameStoragePath,
       frameStorageSearch,

@@ -5,7 +5,9 @@ import { useState, type FormEvent } from "react";
 import {
   FiArrowLeft,
   FiCheck,
+  FiCheckCircle,
   FiClock,
+  FiDownloadCloud,
   FiEdit2,
   FiExternalLink,
   FiGlobe,
@@ -21,9 +23,12 @@ import { formatUpdatedAt, getPageLocation } from "./utils";
 type PageDetailProps = {
   page: AnnotationPage;
   deleting: boolean;
+  isOffline: boolean;
+  offlineBusy: boolean;
   editingComment: EditingCommentState | null;
   onBack: () => void;
   onOpenAnnotator: (pageUrl: string) => void;
+  onToggleOffline: (pageUrl: string) => Promise<void>;
   onDeletePage: (pageUrl: string, filename: string) => void;
   onSaveTitle: (pageUrl: string, title: string) => Promise<void>;
   onSavePageNote: (pageUrl: string, content: string) => Promise<void>;
@@ -36,9 +41,12 @@ type PageDetailProps = {
 export default function PageDetail({
   page,
   deleting,
+  isOffline,
+  offlineBusy,
   editingComment,
   onBack,
   onOpenAnnotator,
+  onToggleOffline,
   onDeletePage,
   onSaveTitle,
   onSavePageNote,
@@ -174,6 +182,12 @@ export default function PageDetail({
                   <FiClock aria-hidden="true" />
                   Updated {formatUpdatedAt(page.uploadedAt)}
                 </span>
+                {isOffline && (
+                  <span className="dashboard-meta-chip dashboard-meta-chip-offline">
+                    <FiCheckCircle aria-hidden="true" />
+                    Available offline
+                  </span>
+                )}
               </div>
             </div>
 
@@ -185,6 +199,30 @@ export default function PageDetail({
               >
                 Open annotator
                 <FiExternalLink aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className={`dashboard-button ${
+                  isOffline ? "dashboard-button-offline-active" : "dashboard-button-secondary"
+                }`}
+                aria-pressed={isOffline}
+                aria-busy={offlineBusy || undefined}
+                disabled={offlineBusy || deleting}
+                title={
+                  isOffline
+                    ? "Remove saved offline copy of this webpage"
+                    : "Save this webpage on this device for offline access"
+                }
+                onClick={() => void onToggleOffline(page.url)}
+              >
+                {isOffline ? <FiCheckCircle aria-hidden="true" /> : <FiDownloadCloud aria-hidden="true" />}
+                {offlineBusy
+                  ? isOffline
+                    ? "Removing..."
+                    : "Saving..."
+                  : isOffline
+                    ? "Available offline"
+                    : "Make offline"}
               </button>
               <button
                 type="button"

@@ -25,6 +25,8 @@ export type FrameHostContext = {
   readonly error: string;
   readonly errorKind: FrameErrorKind;
   readonly pageUrl: string;
+  readonly frameUrl?: string;
+  readonly routeUrl?: string;
   readonly frameStorage: FrameStorageIdentity;
   readonly dialog?: FrameDialogController;
   readonly reloadFrame: () => Promise<void>;

@@ -7,7 +7,7 @@
     "sync:check": "sync-engine validate",
     "cf:typegen": "wrangler types",
     "prebuild": "npm run sync:check",
-    "dev": "vinext dev --port 5001 --host 0.0.0.0",
+    "dev": "vite dev --port 5001 --host 0.0.0.0",
     "pretypecheck": "vinext typegen",
     "typecheck": "tsc --noEmit",
     "build": "vinext build",

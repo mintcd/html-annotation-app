@@ -5,7 +5,9 @@ import { FormEvent, forwardRef, useEffect, useRef, useState, type RefObject } fr
 import {
   FiArrowRight,
   FiCheck,
+  FiCheckCircle,
   FiClock,
+  FiDownloadCloud,
   FiEdit2,
   FiFileText,
   FiLayers,
@@ -60,12 +62,15 @@ type PageLibraryProps = {
   highlightColors: HighlightColor[];
   highlightColorsLoading: boolean;
   highlightColorError: string | null;
+  offlinePageUrls: ReadonlySet<string>;
+  togglingOfflineUrls: ReadonlySet<string>;
   onAnnotateSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onEnterUrlChange: (value: string) => void;
   onSearchQueryChange: (value: string) => void;
   onSignOut: () => void;
   onSaveHighlightColor: (input: HighlightColorInput) => Promise<void>;
   onDeleteHighlightColor: (id: string) => Promise<void>;
+  onTogglePageOffline: (pageUrl: string) => Promise<void>;
   onSelectPage: (normalizedUrl: string) => void;
 };
 
@@ -85,12 +90,15 @@ export default function PageLibrary({
   highlightColors,
   highlightColorsLoading,
   highlightColorError,
+  offlinePageUrls,
+  togglingOfflineUrls,
   onAnnotateSubmit,
   onEnterUrlChange,
   onSearchQueryChange,
   onSignOut,
   onSaveHighlightColor,
   onDeleteHighlightColor,
+  onTogglePageOffline,
   onSelectPage,
 }: PageLibraryProps) {
   const groups = groupPagesBySite(pages);
@@ -247,52 +255,88 @@ export default function PageLibrary({
                     const normalizedUrl = normalizeUrl(page.url);
                     const showLogo = page.siteLogoSrc && !failedLogoSrcs.has(page.siteLogoSrc);
                     const notePreview = page.pageNote?.content.replace(/\s+/g, " ").trim();
+                    const isOffline = offlinePageUrls.has(normalizedUrl);
+                    const offlineBusy = togglingOfflineUrls.has(normalizedUrl);
 
                     return (
-                      <button
-                        key={page.url}
-                        type="button"
-                        className="dashboard-page-card"
-                        onClick={() => onSelectPage(normalizedUrl)}
-                        aria-label={`Open annotations for ${title}`}
-                      >
-                        <span className="dashboard-page-card-top">
-                          <span className="dashboard-page-card-icon" aria-hidden="true">
-                            {showLogo ? (
-                              <Image
-                                className="dashboard-page-card-logo"
-                                src={page.siteLogoSrc as string}
-                                alt=""
-                                width={20}
-                                height={20}
-                                loading="lazy"
-                                unoptimized
-                                onError={() => markLogoFailed(page.siteLogoSrc as string)}
-                              />
-                            ) : (
-                              <FiFileText />
-                            )}
+                      <article key={page.url} className="dashboard-page-card">
+                        <button
+                          type="button"
+                          className="dashboard-page-card-body"
+                          onClick={() => onSelectPage(normalizedUrl)}
+                          aria-label={`Open annotations for ${title}`}
+                        >
+                          <span className="dashboard-page-card-top">
+                            <span className="dashboard-page-card-icon" aria-hidden="true">
+                              {showLogo ? (
+                                <Image
+                                  className="dashboard-page-card-logo"
+                                  src={page.siteLogoSrc as string}
+                                  alt=""
+                                  width={20}
+                                  height={20}
+                                  loading="lazy"
+                                  unoptimized
+                                  onError={() => markLogoFailed(page.siteLogoSrc as string)}
+                                />
+                              ) : (
+                                <FiFileText />
+                              )}
+                            </span>
+                            <span className="dashboard-page-card-count">
+                              {page.annotations.length}
+                            </span>
                           </span>
-                          <span className="dashboard-page-card-count">
-                            {page.annotations.length}
+                          <span className="dashboard-page-card-title">{title}</span>
+                          <span className="dashboard-page-card-url" title={page.url}>
+                            {location.path}
                           </span>
-                        </span>
-                        <span className="dashboard-page-card-title">{title}</span>
-                        <span className="dashboard-page-card-url" title={page.url}>
-                          {location.path}
-                        </span>
-                        {notePreview && (
-                          <span className="dashboard-page-card-note">
-                            {notePreview}
-                          </span>
-                        )}
-                        <span className="dashboard-page-card-footer">
+                          {notePreview && (
+                            <span className="dashboard-page-card-note">
+                              {notePreview}
+                            </span>
+                          )}
+                        </button>
+                        <div className="dashboard-page-card-footer">
                           <span className="dashboard-page-card-date">
                             <FiClock aria-hidden="true" />
                             {formatUpdatedAt(page.uploadedAt)}
                           </span>
-                        </span>
-                      </button>
+                          <button
+                            type="button"
+                            className={`dashboard-page-card-offline${isOffline ? " is-offline" : ""}`}
+                            aria-pressed={isOffline}
+                            aria-busy={offlineBusy || undefined}
+                            disabled={offlineBusy}
+                            aria-label={
+                              isOffline
+                                ? `Remove offline copy of ${title}`
+                                : `Make ${title} available offline`
+                            }
+                            title={
+                              isOffline
+                                ? "Available offline (click to remove)"
+                                : "Make available offline"
+                            }
+                            onClick={() => void onTogglePageOffline(page.url)}
+                          >
+                            {isOffline ? (
+                              <FiCheckCircle aria-hidden="true" />
+                            ) : (
+                              <FiDownloadCloud aria-hidden="true" />
+                            )}
+                            <span>
+                              {offlineBusy
+                                ? isOffline
+                                  ? "Removing..."
+                                  : "Saving..."
+                                : isOffline
+                                  ? "Offline"
+                                  : "Save offline"}
+                            </span>
+                          </button>
+                        </div>
+                      </article>
                     );
                   })}
                 </div>

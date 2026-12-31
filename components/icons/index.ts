@@ -4,6 +4,8 @@ export {
   LuBookOpen as ReadingMode,
   LuChevronDown as ChevronDown,
   LuChevronRight as ChevronRight,
+  LuCircleCheck as OfflineSaved,
+  LuCloudDownload as OfflineDownload,
   LuFileCode2 as PasteHtml,
   LuHighlighter as Highlighter,
   LuLayers as ToolbarLayers,

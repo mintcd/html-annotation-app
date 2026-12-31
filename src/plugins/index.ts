@@ -49,11 +49,18 @@ export {
   type TocHeading,
 } from "./table-of-contents/index.ts";
 
+export {
+  offlineModePlugin,
+  useOfflineMode,
+  type OfflineModePluginState,
+} from "./offline-mode/index.ts";
+
 export { cookieCleanupPlugin } from "./cookie-cleanup/index.ts";
 
 import { cookieCleanupPlugin } from "./cookie-cleanup/index.ts";
 import { darkModePlugin } from "./dark-mode/index.ts";
 import { hrefClickPlugin } from "./href-click/index.ts";
+import { offlineModePlugin } from "./offline-mode/index.ts";
 import { pasteHtmlPlugin } from "./paste-html/index.ts";
 import { readingModePlugin } from "./reading-mode/index.ts";
 import { tableOfContentsPlugin } from "./table-of-contents/index.ts";
@@ -63,6 +70,7 @@ export const DEFAULT_FRAME_PLUGINS: readonly FramePlugin<unknown>[] = [
   darkModePlugin,
   readingModePlugin,
   tableOfContentsPlugin,
+  offlineModePlugin,
   hrefClickPlugin,
   pasteHtmlPlugin,
   cookieCleanupPlugin,

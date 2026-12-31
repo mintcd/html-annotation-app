@@ -235,7 +235,8 @@ export const dashboardCss = String.raw`
   .dashboard-settings-close:focus-visible,
   .dashboard-settings-row-action:focus-visible,
   .dashboard-settings-picker-swatch:focus-visible,
-  .dashboard-page-card:focus-visible,
+  .dashboard-page-card-body:focus-visible,
+  .dashboard-page-card-offline:focus-visible,
   .dashboard-title-action:focus-visible,
   .dashboard-detail-back:focus-visible,
   .dashboard-settings-button:focus-visible,
@@ -1041,6 +1042,71 @@ export const dashboardCss = String.raw`
     -webkit-line-clamp: 2;
   }
 
+  .dashboard-page-card {
+    cursor: default;
+  }
+
+  .dashboard-page-card-body {
+    display: flex;
+    flex: 1;
+    width: 100%;
+    min-width: 0;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.55rem;
+    padding: 0;
+    border: 0;
+    border-radius: 0.35rem;
+    color: inherit;
+    background: transparent;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .dashboard-page-card-offline {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.25rem 0.52rem;
+    border: 1px solid #e5e7ef;
+    border-radius: 999px;
+    color: #5f6678;
+    background: #fafafe;
+    font-size: 0.66rem;
+    font-weight: 680;
+    cursor: pointer;
+    transition: 150ms ease;
+  }
+
+  .dashboard-page-card-offline:hover:not(:disabled) {
+    color: var(--dash-primary);
+    border-color: rgba(37, 99, 235, 0.28);
+    background: var(--dash-primary-soft);
+  }
+
+  .dashboard-page-card-offline.is-offline {
+    color: var(--ds-color-success);
+    border-color: rgba(21, 128, 61, 0.24);
+    background: var(--ds-color-success-soft);
+  }
+
+  .dashboard-page-card-offline.is-offline:hover:not(:disabled) {
+    color: #14532d;
+    border-color: rgba(21, 128, 61, 0.4);
+  }
+
+  .dashboard-page-card-offline:disabled {
+    cursor: wait;
+    opacity: 0.6;
+  }
+
+  .dashboard-page-card-offline svg {
+    width: 0.78rem;
+    height: 0.78rem;
+    flex: 0 0 auto;
+  }
+
   .dashboard-page-card-footer {
     display: flex;
     align-items: center;
@@ -1367,6 +1433,28 @@ export const dashboardCss = String.raw`
     color: #303544;
     border-color: #d9deea;
     background: #fafafe;
+  }
+
+  .dashboard-meta-chip-offline {
+    color: var(--ds-color-success);
+    border-color: rgba(21, 128, 61, 0.22);
+    background: var(--ds-color-success-soft);
+  }
+
+  .dashboard-meta-chip-offline svg {
+    color: var(--ds-color-success);
+  }
+
+  .dashboard-button-offline-active {
+    color: var(--ds-color-success);
+    border-color: rgba(21, 128, 61, 0.26);
+    background: var(--ds-color-success-soft);
+  }
+
+  .dashboard-button-offline-active:hover:not(:disabled) {
+    color: #14532d;
+    border-color: rgba(21, 128, 61, 0.42);
+    background: #dcfce7;
   }
 
   .dashboard-button-danger {

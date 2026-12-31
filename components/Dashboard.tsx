@@ -53,8 +53,19 @@ import {
   upsertPageNote,
   type AppDatabase,
 } from "../src/sync/syncWrites";
-import { deleteFrameBundle, ensureFrameCacheReady } from "../src/browser/frameCacheClient";
-import { withFrameCacheScope } from "../src/core/frame/cacheScope";
+import {
+  deleteFrameBundle,
+  ensureFrameCacheReady,
+  listOfflineFrameIds,
+  removeFrameOffline,
+  saveFrameOffline,
+  stableFrameId,
+  subscribeOfflineStatus,
+} from "../src/browser/frameCacheClient";
+import {
+  annotatorRouteUrlForPage,
+  scopedFrameUrlForPage,
+} from "../src/core/frame/cacheScope";
 
 type WebsiteMetadataResponse = {
   title?: unknown;
@@ -265,6 +276,8 @@ function AuthenticatedDashboard() {
 
   const [siteMetadataByOrigin, setSiteMetadataByOrigin] = useState<Record<string, SiteMetadataEntry>>({});
   const metadataOriginsRef = useRef<Set<string>>(new Set());
+  const [offlineFrameIds, setOfflineFrameIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [togglingOfflineUrls, setTogglingOfflineUrls] = useState<ReadonlySet<string>>(() => new Set());
 
   const pages = useMemo(() => pagesQuery.rows.map(pageFromRow), [pagesQuery.rows]);
   const annotations = useMemo(() => annotationsQuery.rows.map(annotationFromRow), [annotationsQuery.rows]);
@@ -274,6 +287,22 @@ function AuthenticatedDashboard() {
   useEffect(() => {
     void ensureFrameCacheReady();
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    const refreshOfflineIds = () => {
+      void listOfflineFrameIds().then((ids) => {
+        if (active) setOfflineFrameIds(ids);
+      });
+    };
+
+    refreshOfflineIds();
+    const unsubscribe = subscribeOfflineStatus(refreshOfflineIds);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [auth.session.userId]);
 
   useEffect(() => {
     for (const website of websites) {
@@ -354,6 +383,34 @@ function AuthenticatedDashboard() {
     return () => window.removeEventListener("keydown", focusSearch);
   }, [selectedUrl]);
 
+  const websitesByOrigin = useMemo(() => {
+    const map = new Map<string, Website>();
+    for (const website of websites) {
+      const origin = originForUrl(website.origin);
+      if (origin && !map.has(origin)) map.set(origin, website);
+    }
+    return map;
+  }, [websites]);
+
+  const offlinePageUrls = useMemo(() => {
+    const urls = new Set<string>();
+    if (offlineFrameIds.size === 0) return urls;
+
+    const appOrigin = typeof window !== "undefined" ? window.location.origin : "http://localhost";
+    for (const page of pages) {
+      const origin = originForUrl(page.url);
+      const website = (page.website_id ? websites.find((item) => item.id === page.website_id) : undefined)
+        ?? (origin ? websitesByOrigin.get(origin) : undefined);
+      if (!website) continue;
+
+      const frameUrl = scopedFrameUrlForPage(website.id, page.url, auth.session.userId, appOrigin);
+      if (offlineFrameIds.has(stableFrameId(frameUrl))) {
+        urls.add(normalizeUrl(page.url));
+      }
+    }
+    return urls;
+  }, [auth.session.userId, offlineFrameIds, pages, websites, websitesByOrigin]);
+
   const pagesByUrl = useMemo(
     () => indexPagesByNormalizedUrl(annotationPages),
     [annotationPages],
@@ -401,12 +458,9 @@ function AuthenticatedDashboard() {
         const sourceUrl = new URL(pageUrl);
         const website = await findWebsiteByOrigin(db, sourceUrl.origin);
         if (website) {
-          const pathname = sourceUrl.pathname === "/" ? "" : sourceUrl.pathname;
           await deleteFrameBundle(
-            withFrameCacheScope(
-              `/frame/${website.id}${pathname}${sourceUrl.search}`,
-              auth.session.userId,
-            ),
+            scopedFrameUrlForPage(website.id, pageUrl, auth.session.userId),
+            annotatorRouteUrlForPage(website.id, pageUrl),
           );
         }
       } catch (cacheError) {
@@ -525,11 +579,61 @@ function AuthenticatedDashboard() {
     await syncStatusHook.sync();
   }
 
+  async function togglePageOffline(pageUrl: string) {
+    const normalized = normalizeUrl(pageUrl);
+    if (togglingOfflineUrls.has(normalized)) return;
+
+    setTogglingOfflineUrls((previous) => new Set(previous).add(normalized));
+    try {
+      const origin = originForUrl(normalized);
+      const pageRow = pages.find((item) => normalizeUrl(item.url) === normalized);
+      const website = (pageRow?.website_id ? websites.find((item) => item.id === pageRow.website_id) : undefined)
+        ?? (origin ? websitesByOrigin.get(origin) : undefined)
+        ?? (origin ? await findWebsiteByOrigin(db, origin) : undefined);
+
+      if (!website) {
+        throw new Error("Website metadata is not available for this page yet.");
+      }
+
+      const frameUrl = scopedFrameUrlForPage(website.id, normalized, auth.session.userId);
+      const routeUrl = annotatorRouteUrlForPage(website.id, normalized);
+
+      if (offlinePageUrls.has(normalized)) {
+        await removeFrameOffline({ frameUrl, routeUrl });
+      } else {
+        if (typeof navigator !== "undefined" && navigator.onLine === false) {
+          throw new Error("Connect to the internet to save this webpage offline.");
+        }
+        await saveFrameOffline({ frameUrl, routeUrl });
+      }
+      setOfflineFrameIds(await listOfflineFrameIds());
+    } catch (error) {
+      alert(
+        `Error updating offline availability: ${
+          error instanceof Error ? error.message : "Unknown error"
+        }`,
+      );
+    } finally {
+      setTogglingOfflineUrls((previous) => {
+        const next = new Set(previous);
+        next.delete(normalized);
+        return next;
+      });
+    }
+  }
+
   async function saveAndNavigateToPage(rawUrl: string) {
     try {
       const absoluteUrl = toAbsoluteUrl(rawUrl);
       if (!absoluteUrl) throw new Error("Please enter a valid URL");
       const normalized = normalizeUrl(absoluteUrl);
+
+      if (offlinePageUrls.has(normalized)) {
+        const sourceUrl = new URL(absoluteUrl);
+        const website = await getOrCreateWebsite(db, sourceUrl.origin);
+        window.location.href = toAnnotatorPath(website.id, absoluteUrl);
+        return;
+      }
 
       await ensurePage(db, normalized, "");
       await navigateToPage(absoluteUrl, db, syncStatusHook.sync);
@@ -607,9 +711,12 @@ function AuthenticatedDashboard() {
           <PageDetail
             page={selectedPage}
             deleting={deletingPages.has(selectedPage.url)}
+            isOffline={offlinePageUrls.has(normalizeUrl(selectedPage.url))}
+            offlineBusy={togglingOfflineUrls.has(normalizeUrl(selectedPage.url))}
             editingComment={editingComment}
             onBack={() => setSelectedUrl(null)}
             onOpenAnnotator={(pageUrl) => void saveAndNavigateToPage(pageUrl)}
+            onToggleOffline={togglePageOffline}
             onDeletePage={deletePage}
             onSaveTitle={savePageTitle}
             onSavePageNote={savePageNote}
@@ -635,12 +742,15 @@ function AuthenticatedDashboard() {
             highlightColors={highlightColors.data}
             highlightColorsLoading={highlightColors.loading}
             highlightColorError={highlightColors.error ?? null}
+            offlinePageUrls={offlinePageUrls}
+            togglingOfflineUrls={togglingOfflineUrls}
             onAnnotateSubmit={handleAnnotateSubmit}
             onEnterUrlChange={setEnterUrl}
             onSearchQueryChange={setSearchQuery}
             onSignOut={() => void signOut()}
             onSaveHighlightColor={saveHighlightColor}
             onDeleteHighlightColor={deleteHighlightColor}
+            onTogglePageOffline={togglePageOffline}
             onSelectPage={(normalizedUrl) => {
               setSelectedUrl(normalizedUrl);
             }}

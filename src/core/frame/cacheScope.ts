@@ -1,4 +1,5 @@
 import { normalizeUserId } from "../auth/syncIdentity.ts";
+import { normalizeUrl, toAnnotatorPath } from "../utils/url.ts";
 
 export const FRAME_CACHE_SCOPE_PARAM = "__annotation_cache_scope";
 
@@ -25,6 +26,33 @@ export function stripFrameCacheScopeFromSearch(search: string): string {
 
   const normalized = params.toString();
   return normalized ? `?${normalized}` : "";
+}
+
+export function annotatorRouteUrlForPage(
+  siteId: string,
+  pageUrl: string,
+  base?: string,
+): string {
+  const normalizedPageUrl = normalizeUrl(pageUrl);
+  const routePath = toAnnotatorPath(siteId, normalizedPageUrl, normalizedPageUrl);
+  if (!base) return routePath;
+  const url = new URL(routePath, base);
+  url.hash = "";
+  return url.href;
+}
+
+export function scopedFrameUrlForPage(
+  siteId: string,
+  pageUrl: string,
+  userId: string,
+  base?: string,
+): string {
+  const normalizedPageUrl = normalizeUrl(pageUrl);
+  const parsed = new URL(normalizedPageUrl);
+  const pathname = parsed.pathname === "/" ? "" : parsed.pathname;
+  const relative = `/frame/${encodeURIComponent(siteId)}${pathname}${parsed.search}`;
+  const scoped = withFrameCacheScope(relative, userId, base ?? "http://localhost");
+  return base ? new URL(scoped, base).href : scoped;
 }
 
 function stableScopeId(value: string): string {

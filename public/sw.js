@@ -66,48 +66,62 @@ const appShellHandler = new NetworkFirst({
 });
 
 registerRoute(
-  new NavigationRoute(async (context) => {
-    const url = new URL(context.request.url);
-    // Frame and proxy routes are handled by the frame-cache IIFE below
-    if (
-      url.pathname.startsWith('/frame/') ||
-      url.pathname.startsWith('/proxy/')
-    ) {
-      return fetch(context.request).catch(async () => {
-        const cache = await caches.open('html-snapshots-v1');
-        const cached = await cache.match(context.request);
-        return (
-          cached ??
-          new Response('Offline: snapshot not found.', { status: 503 })
+  new NavigationRoute(
+    async (context) => {
+      try {
+        return await appShellHandler.handle(context);
+      } catch {
+        const offlineRoute = await matchOfflineNavigationRoute(context.request);
+        if (offlineRoute) return offlineRoute;
+
+        // Last-resort offline page served from precache
+        const cached =
+          (await caches.match('/')) ?? (await caches.match('/index.html'));
+        if (cached) return cached;
+
+        return new Response(
+          '<!doctype html><html><head><title>Offline</title></head><body>' +
+            '<h1>You are offline</h1>' +
+            '<p>The app could not load. Please reconnect and refresh.</p>' +
+            '</body></html>',
+          { headers: { 'Content-Type': 'text/html' } },
         );
-      });
-    }
-
-    try {
-      return await appShellHandler.handle(context);
-    } catch {
-      // Last-resort offline page served from precache
-      const cached =
-        (await caches.match('/')) ?? (await caches.match('/index.html'));
-      if (cached) return cached;
-
-      return new Response(
-        '<!doctype html><html><head><title>Offline</title></head><body>' +
-          '<h1>You are offline</h1>' +
-          '<p>The app could not load. Please reconnect and refresh.</p>' +
-          '</body></html>',
-        { headers: { 'Content-Type': 'text/html' } },
-      );
-    }
-  }),
+      }
+    },
+    {
+      // Let the frame-cache listener below handle iframe documents and proxied assets.
+      denylist: [/^\/frame\//, /^\/proxy\//],
+    },
+  ),
 );
 
-// ─── Static assets: JS/CSS/fonts (cache-first, long TTL) ──────────────────
+function isAppOwnedAsset(url) {
+  if (url.origin !== self.location.origin) return false;
+  const path = url.pathname;
+  if (
+    path.startsWith('/frame/') ||
+    path.startsWith('/proxy/') ||
+    path === '/api/website-logo' ||
+    path.startsWith('/@') ||
+    path.startsWith('/node_modules/') ||
+    path.startsWith('/components/') ||
+    path.startsWith('/src/') ||
+    path.startsWith('/app/') ||
+    path.startsWith('/lib/') ||
+    /\.(?:ts|tsx|mts|cts|jsx)$/.test(path)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+// ─── Static assets: app JS/CSS/fonts (cache-first, long TTL) ──────────────
 registerRoute(
-  ({ request }) =>
-    request.destination === 'script' ||
-    request.destination === 'style' ||
-    request.destination === 'font',
+  ({ request, url }) =>
+    isAppOwnedAsset(url) &&
+    (request.destination === 'script' ||
+      request.destination === 'style' ||
+      request.destination === 'font'),
   new CacheFirst({
     cacheName: 'static-assets-v1',
     plugins: [
@@ -119,9 +133,10 @@ registerRoute(
   }),
 );
 
-// ─── Images (stale-while-revalidate) ──────────────────────────────────────
+// ─── Images: app icons/images (stale-while-revalidate) ────────────────────
 registerRoute(
-  ({ request }) => request.destination === 'image',
+  ({ request, url }) =>
+    isAppOwnedAsset(url) && request.destination === 'image',
   new StaleWhileRevalidate({
     cacheName: 'images-v1',
     plugins: [
@@ -140,18 +155,56 @@ self.addEventListener('activate', (event) => {
 });
 
 // ─── Frame-cache logic ─────────────────────────────────────────────────────
-// Handles caching of annotated HTML frames and their sub-resources.
-// Placed after Workbox routes so app-shell navigations take priority.
+// Handles opt-in offline caching of annotated HTML frames, their annotator
+// routes, and their sub-resources. Placed after Workbox routes so app-shell
+// navigations take priority.
+const FRAME_CACHE_VERSION = 'v2';
+const FRAME_CACHE_PREFIX = `annotation-frame-${FRAME_CACHE_VERSION}-`;
+const CONTROL_CACHE = `annotation-frame-control-${FRAME_CACHE_VERSION}`;
+
+async function matchOfflineNavigationRoute(request) {
+  try {
+    const normalized = new URL(request.url, self.location.origin);
+    normalized.hash = '';
+    const candidates = [normalized.href];
+    if (normalized.pathname.length > 1 && normalized.pathname.endsWith('/')) {
+      const withoutSlash = new URL(normalized.href);
+      withoutSlash.pathname = withoutSlash.pathname.replace(/\/+$/, '');
+      candidates.push(withoutSlash.href);
+    }
+
+    const controlCache = await caches.open(CONTROL_CACHE);
+    for (const candidate of candidates) {
+      const routeEntry = await controlCache.match(
+        new Request(
+          new URL(
+            `/__annotation_frame_cache__/route?url=${encodeURIComponent(candidate)}`,
+            self.location.origin,
+          ),
+        ),
+      );
+      if (!routeEntry) continue;
+      const frameId = (await routeEntry.text()).trim();
+      if (!frameId) continue;
+      const frameCache = await caches.open(`${FRAME_CACHE_PREFIX}${frameId}`);
+      const hit =
+        (await frameCache.match(candidate, { ignoreVary: true })) ??
+        (await frameCache.match(request, { ignoreVary: true }));
+      if (hit) return hit;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 (() => {
   'use strict';
 
-  const FRAME_CACHE_VERSION = 'v2';
-  const FRAME_CACHE_PREFIX = `annotation-frame-${FRAME_CACHE_VERSION}-`;
   const FRAME_CACHE_FAMILY = 'annotation-frame-v';
   const LOGO_CACHE_VERSION = 'v1';
   const LOGO_CACHE = `annotation-site-logo-${LOGO_CACHE_VERSION}`;
   const LOGO_CACHE_FAMILY = 'annotation-site-logo-';
-  const CONTROL_CACHE = `annotation-frame-control-${FRAME_CACHE_VERSION}`;
   const CONTROL_CACHE_FAMILY = 'annotation-frame-control-';
   const LEGACY_CACHE = 'frames-cache-v1';
   const FRAME_PATH_PREFIX = '/frame/';
@@ -194,7 +247,47 @@ self.addEventListener('activate', (event) => {
         type: 'ANNOTATION_FRAME_CACHE_PONG',
         requestId: data.requestId,
         version: FRAME_CACHE_VERSION,
+        offlineSupport: true,
       });
+      return;
+    }
+
+    if (data.type === 'ANNOTATION_FRAME_OFFLINE_ENABLE') {
+      event.waitUntil(
+        enableFrameOffline(data.frameUrl, data.routeUrl).then(
+          (result) =>
+            reply(event, {
+              type: 'ANNOTATION_FRAME_OFFLINE_ENABLED',
+              requestId: data.requestId,
+              ...result,
+            }),
+          (error) =>
+            reply(event, {
+              type: 'ANNOTATION_FRAME_OFFLINE_ERROR',
+              requestId: data.requestId,
+              error: error instanceof Error ? error.message : String(error),
+            }),
+        ),
+      );
+      return;
+    }
+
+    if (data.type === 'ANNOTATION_FRAME_OFFLINE_DISABLE') {
+      event.waitUntil(
+        deleteFrameCache(data.frameUrl, data.routeUrl).then(
+          () =>
+            reply(event, {
+              type: 'ANNOTATION_FRAME_OFFLINE_DISABLED',
+              requestId: data.requestId,
+            }),
+          (error) =>
+            reply(event, {
+              type: 'ANNOTATION_FRAME_OFFLINE_ERROR',
+              requestId: data.requestId,
+              error: error instanceof Error ? error.message : String(error),
+            }),
+        ),
+      );
       return;
     }
 
@@ -220,7 +313,7 @@ self.addEventListener('activate', (event) => {
 
     if (data.type === 'ANNOTATION_FRAME_CACHE_DELETE') {
       event.waitUntil(
-        deleteFrameCache(data.frameUrl).then(
+        deleteFrameCache(data.frameUrl, data.routeUrl).then(
           () =>
             reply(event, {
               type: 'ANNOTATION_FRAME_CACHE_DELETED',
@@ -301,8 +394,13 @@ self.addEventListener('activate', (event) => {
     const request = event.request;
     const isDocument = isFrameDocumentUrl(request.url);
     const explicitRefresh = request.headers.get(REFRESH_HEADER) === '1';
-    let cache;
 
+    const offlineEnabled = await isFrameOffline(frameId).catch(() => false);
+    if (!offlineEnabled) {
+      return fetch(request);
+    }
+
+    let cache;
     try {
       cache = await caches.open(`${FRAME_CACHE_PREFIX}${frameId}`);
     } catch {
@@ -386,7 +484,12 @@ self.addEventListener('activate', (event) => {
 
   async function matchSafely(cache, request) {
     try {
-      return await cache.match(request);
+      const url = new URL(request.url, self.location.origin);
+      url.hash = '';
+      return (
+        (await cache.match(request, { ignoreVary: true })) ??
+        (await cache.match(url.href, { ignoreVary: true }))
+      );
     } catch {
       return undefined;
     }
@@ -449,17 +552,72 @@ self.addEventListener('activate', (event) => {
     return false;
   }
 
-  async function deleteFrameCache(rawFrameUrl) {
+  async function enableFrameOffline(rawFrameUrl, rawRouteUrl) {
+    const frameUrl = normalizeFrameUrl(rawFrameUrl);
+    if (!isFrameDocumentUrl(frameUrl)) throw new Error('Invalid frame URL');
+    const frameId = stableFrameId(frameUrl);
+    const routeUrl = rawRouteUrl ? normalizeFrameUrl(rawRouteUrl) : null;
+
+    const controlCache = await caches.open(CONTROL_CACHE);
+    await controlCache.put(
+      offlineControlRequest(frameId),
+      new Response(JSON.stringify({ frameUrl, routeUrl, savedAt: Date.now() }), {
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    if (routeUrl) {
+      await controlCache.put(
+        routeControlRequest(routeUrl),
+        new Response(frameId),
+      );
+    }
+    return { frameId, routeUrl };
+  }
+
+  async function isFrameOffline(frameId) {
+    try {
+      const controlCache = await caches.open(CONTROL_CACHE);
+      const marker = await controlCache.match(offlineControlRequest(frameId));
+      return Boolean(marker);
+    } catch {
+      return false;
+    }
+  }
+
+  async function deleteFrameCache(rawFrameUrl, rawRouteUrl) {
     const frameUrl = normalizeFrameUrl(rawFrameUrl);
     const frameId = stableFrameId(frameUrl);
     refreshUntilByFrame.delete(frameId);
 
-    await caches.delete(`${FRAME_CACHE_PREFIX}${frameId}`);
+    let routeUrl = rawRouteUrl ? normalizeFrameUrl(rawRouteUrl) : null;
     try {
       const controlCache = await caches.open(CONTROL_CACHE);
+      if (!routeUrl) {
+        const marker = await controlCache.match(offlineControlRequest(frameId));
+        if (marker) {
+          const parsed = await marker.json().catch(() => null);
+          if (parsed && typeof parsed.routeUrl === 'string') {
+            routeUrl = parsed.routeUrl;
+          }
+        }
+      }
       await controlCache.delete(controlRequest(frameId));
+      await controlCache.delete(offlineControlRequest(frameId));
+      if (routeUrl) {
+        await controlCache.delete(routeControlRequest(routeUrl));
+      }
     } catch {
-      // Stale refresh metadata will expire naturally.
+      // Stale control metadata will expire naturally.
+    }
+
+    await caches.delete(`${FRAME_CACHE_PREFIX}${frameId}`);
+    if (routeUrl) {
+      try {
+        const shellCache = await caches.open('app-shell-v1');
+        await shellCache.delete(routeUrl);
+      } catch {
+        // Ignore app-shell cleanup errors.
+      }
     }
   }
 
@@ -488,6 +646,24 @@ self.addEventListener('activate', (event) => {
     return new Request(
       new URL(
         `/__annotation_frame_cache__/refresh/${frameId}`,
+        self.location.origin,
+      ),
+    );
+  }
+
+  function offlineControlRequest(frameId) {
+    return new Request(
+      new URL(
+        `/__annotation_frame_cache__/offline/${frameId}`,
+        self.location.origin,
+      ),
+    );
+  }
+
+  function routeControlRequest(normalizedRouteUrl) {
+    return new Request(
+      new URL(
+        `/__annotation_frame_cache__/route?url=${encodeURIComponent(normalizedRouteUrl)}`,
         self.location.origin,
       ),
     );
