@@ -23,7 +23,8 @@ import {
   useOverlayActions,
   useOverlayDialog,
 } from "./overlay";
-import AnnotationsPanel from "./AnnotationsPanel";
+import AnnotatorToolbar from "./AnnotatorToolbar";
+import { TableOfContentsBar } from "./TableOfContentsBar";
 import SelectionToolbar from "./SelectionToolbar";
 import FocusedAnnotationToolbar from "./FocusedAnnotationToolbar";
 import { HrefClickDialog } from "./HrefClickDialog";
@@ -186,7 +187,8 @@ function AnnotatorWorkspace(props: AnnotatorProps) {
           <HighlightColorProvider>
             <OverlayRoot>
               <WorkspaceLayer>
-                <AnnotationsPanel />
+                <TableOfContentsBar />
+                <AnnotatorToolbar />
               </WorkspaceLayer>
 
               <ContextualLayer>

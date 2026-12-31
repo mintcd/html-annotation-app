@@ -19,7 +19,7 @@ flowchart TD
     Actions["AnnotationActionsContext<br/>stable CRUD callbacks"]
     Records["AnnotationRecordsContext<br/>annotations · pageNote"]
     Colors["HighlightColorProvider + HighlightColorSeeder<br/>components/providers/HighlightColorProvider.tsx"]
-    UI["OverlayRoot<br/>AnnotationsPanel (+ SyncStatusBadge) · Toolbars · Dialogs"]
+    UI["OverlayRoot<br/>AnnotatorToolbar (+ SyncStatusBadge) · Toolbars · Dialogs"]
 
     Root --> Auth --> Sync --> SyncTrigger
     SyncTrigger --> Overlay --> Workspace --> Bridge --> Plugins --> Data
@@ -45,7 +45,7 @@ flowchart TD
 Both `AnnotatorOverlayProvider` and `FramePluginProvider` place an immutable store handle in React Context and let consumers subscribe to narrow slices via `useSyncExternalStore`:
 
 - **`AnnotatorOverlayStore`** ([components/overlay/overlayStore.ts](../../components/overlay/overlayStore.ts)) runs the pure `annotatorOverlayReducer`, skips notifications for structurally identical transitions, and emits only to listeners on the slice(s) that actually changed (`panel`, `contextual`, `dialog`).
-- **`toggleAnnotations`** is a reducer action rather than a closure over `state.panel.type`, keeping every action callback in `useOverlayActions()` referentially stable for the lifetime of the provider.
+- **`toggleToolbar` / `toggleAnnotations`** are reducer actions rather than closures over `state.panel.type`, keeping every action callback in `useOverlayActions()` referentially stable for the lifetime of the provider.
 - **Escape key dismissal** is registered once in `AnnotatorOverlayProvider` and reads `store.getState()` at event time, preserving topmost dismissal priority (`dialog → contextual → panel`) without re-rendering the provider or re-attaching listeners.
 
 ### 2. Sync-status isolation across the annotator workspace
@@ -53,7 +53,7 @@ Both `AnnotatorOverlayProvider` and `FramePluginProvider` place an immutable sto
 
 - **Imperative sync calls** in [src/browser/useAnnotationSession.ts](../../src/browser/useAnnotationSession.ts) call `useSyncTrigger()` instead of `useSyncStatus()`.
 - **Default highlight color seeding** runs in `<HighlightColorSeeder />` inside [HighlightColorProvider.tsx](../../components/providers/HighlightColorProvider.tsx) using `useSeedDefaultHighlightColors()` ([src/sync/useHighlightColors.ts](../../src/sync/useHighlightColors.ts)), while the provider itself reads only `useHighlightColorsQuery()`.
-- **Sync status indicator** in [AnnotationsPanel.tsx](../../components/AnnotationsPanel.tsx) lives inside a dedicated `<SyncStatusBadge />` leaf component calling `useSyncStatus()` directly, so status transitions re-render only the badge.
+- **Sync status indicator** in [AnnotatorToolbar.tsx](../../components/AnnotatorToolbar.tsx) lives inside a dedicated `<SyncStatusBadge />` leaf component calling `useSyncStatus()` directly, so status transitions re-render only the badge.
 
 ### 3. React composition boundary for plugin dialogs
 In [components/Annotator.tsx](../../components/Annotator.tsx), `AnnotatorWorkspace` owns `<iframe>` and `useAnnotationSession()` and subscribes to **no** overlay slice. A thin `<AnnotatorPluginBridge>` wrapper subscribes solely to `useOverlayDialog()` and attaches `FrameDialogController` to `frameHost` before mounting `<FramePluginProvider>`:

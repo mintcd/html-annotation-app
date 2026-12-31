@@ -1,9 +1,26 @@
 export { CiBoxList as BoxList } from "react-icons/ci";
-export { FaSort as Sort } from "react-icons/fa6";
-export { FaHighlighter as Highlighter, FaMoon as DarkMode, FaSun as LightMode } from "react-icons/fa";
-export { FaFolder as Folder, FaChevronDown as ChevronDown, FaChevronRight as ChevronRight, FaTrash as Trash, FaEdit as Edit, FaSave as Save, FaTimes as Times } from 'react-icons/fa';
-export { FaBookOpen as ReadingMode } from 'react-icons/fa6';
-export { MdDashboard as Dashboard, MdDelete as Delete, MdOpenInFull as Resize } from "react-icons/md";
-export { FaComment as Comment } from "react-icons/fa";
-export { IoMdSend as Send, IoMdRefresh as Refresh } from "react-icons/io";
-export { FaCode as PasteHtml } from "react-icons/fa";
+export {
+  LuArrowUpDown as Sort,
+  LuBookOpen as ReadingMode,
+  LuChevronDown as ChevronDown,
+  LuChevronRight as ChevronRight,
+  LuFileCode2 as PasteHtml,
+  LuHighlighter as Highlighter,
+  LuLayers as ToolbarLayers,
+  LuLayoutDashboard as Dashboard,
+  LuListTree as TableOfContents,
+  LuMoon as DarkMode,
+  LuNotebookPen as PageNote,
+  LuRefreshCw as Refresh,
+  LuSun as LightMode,
+  LuX as Times,
+} from "react-icons/lu";
+export {
+  FaComment as Comment,
+  FaEdit as Edit,
+  FaFolder as Folder,
+  FaSave as Save,
+  FaTrash as Trash,
+} from "react-icons/fa";
+export { MdDelete as Delete, MdOpenInFull as Resize } from "react-icons/md";
+export { IoMdSend as Send } from "react-icons/io";

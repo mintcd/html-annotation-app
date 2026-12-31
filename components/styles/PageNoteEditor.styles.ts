@@ -1,15 +1,17 @@
 const pageNoteEditorStyles = {
-  section: (mode: "compact" | "dashboard"): React.CSSProperties => ({
+  section: (mode: "compact" | "dashboard" | "modal"): React.CSSProperties => ({
     flex: "0 0 auto",
-    margin: mode === "compact" ? "var(--ds-space-3) var(--ds-space-3) 0" : "0 0 1rem",
-    padding: mode === "compact" ? "var(--ds-space-3)" : "1rem",
-    border: "1px solid var(--ds-color-border)",
-    borderRadius: "var(--ds-radius-lg)",
+    margin: mode === "compact" ? "var(--ds-space-3) var(--ds-space-3) 0" : mode === "modal" ? 0 : "0 0 1rem",
+    padding: mode === "compact" ? "var(--ds-space-3)" : mode === "modal" ? 0 : "1rem",
+    border: mode === "modal" ? 0 : "1px solid var(--ds-color-border)",
+    borderRadius: mode === "modal" ? 0 : "var(--ds-radius-lg)",
     color: "var(--ds-color-text)",
-    background: mode === "compact"
-      ? "var(--ds-color-surface-subtle)"
-      : "rgba(255, 255, 255, 0.84)",
-    boxShadow: mode === "compact" ? "none" : "0 1px 2px rgba(28, 32, 46, 0.03)",
+    background: mode === "modal"
+      ? "transparent"
+      : mode === "compact"
+        ? "var(--ds-color-surface-subtle)"
+        : "rgba(255, 255, 255, 0.84)",
+    boxShadow: mode === "dashboard" ? "0 1px 2px rgba(28, 32, 46, 0.03)" : "none",
   }),
 
   header: {
@@ -43,23 +45,25 @@ const pageNoteEditorStyles = {
   }),
 
   editorSurface: (
-    mode: "compact" | "dashboard",
+    mode: "compact" | "dashboard" | "modal",
     active: boolean,
     disabled: boolean,
   ): React.CSSProperties => ({
     width: "100%",
-    minHeight: mode === "compact" ? 86 : 124,
+    minHeight: mode === "modal" ? 210 : mode === "compact" ? 86 : 124,
+    maxHeight: mode === "modal" ? "48dvh" : undefined,
+    overflowY: mode === "modal" ? "auto" : undefined,
     boxSizing: "border-box",
-    padding: mode === "compact" ? "var(--ds-space-3)" : "0.85rem",
+    padding: mode === "compact" ? "var(--ds-space-3)" : "0.9rem",
     border: `1px solid ${active ? "var(--ds-color-focus)" : "var(--ds-color-border)"}`,
-    borderRadius: "var(--ds-radius-md)",
+    borderRadius: mode === "modal" ? "var(--ds-radius-lg)" : "var(--ds-radius-md)",
     color: "var(--ds-color-text)",
-    background: disabled ? "var(--ds-color-surface-subtle)" : "var(--ds-color-surface)",
+    background: disabled ? "var(--ds-color-surface-subtle)" : mode === "modal" ? "var(--ds-color-surface-subtle)" : "var(--ds-color-surface)",
     boxShadow: active ? "var(--ds-focus-ring)" : "inset 0 1px 2px rgba(21, 32, 51, 0.04)",
     cursor: disabled ? "not-allowed" : "text",
     font: "inherit",
-    fontSize: mode === "compact" ? "var(--ds-font-size-xs)" : "0.82rem",
-    lineHeight: "var(--ds-line-height-normal)",
+    fontSize: mode === "compact" ? "var(--ds-font-size-xs)" : "0.875rem",
+    lineHeight: "var(--ds-line-height-relaxed)",
     outline: "none",
     overflowWrap: "anywhere",
     transition: [

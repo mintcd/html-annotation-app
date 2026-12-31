@@ -3,10 +3,52 @@
 import { useReadingMode } from "../src/plugins";
 import { IconButton } from "./design-system/icon-button";
 import { ReadingMode } from "./icons";
+import toolbarStyles from "./styles/AnnotatorToolbar.module.css";
 
-export function ReadingModeToggle() {
+export type ReadingModeToggleProps = {
+  variant?: "icon" | "menu-item";
+  onToggle?: () => void;
+};
+
+export function ReadingModeToggle({
+  variant = "icon",
+  onToggle,
+}: ReadingModeToggleProps) {
   const state = useReadingMode();
   if (!state) return null;
+
+  const handleClick = () => {
+    state.toggle();
+    onToggle?.();
+  };
+
+  if (variant === "menu-item") {
+    return (
+      <button
+        type="button"
+        role="menuitemcheckbox"
+        aria-checked={state.enabled}
+        disabled={!state.available}
+        className={toolbarStyles.menuItem}
+        onClick={handleClick}
+      >
+        <span
+          className={`${toolbarStyles.menuItemIcon} ${state.enabled ? toolbarStyles.menuItemIconActive : ""}`}
+          aria-hidden="true"
+        >
+          <ReadingMode size={15} />
+        </span>
+        <span className={toolbarStyles.menuItemLabel}>Reading mode</span>
+        <span className={toolbarStyles.menuItemTrailing} aria-hidden="true">
+          <span
+            className={`${toolbarStyles.switchTrack} ${state.enabled ? toolbarStyles.switchTrackChecked : ""}`}
+          >
+            <span className={toolbarStyles.switchThumb} />
+          </span>
+        </span>
+      </button>
+    );
+  }
 
   return (
     <IconButton
@@ -16,9 +58,9 @@ export function ReadingModeToggle() {
       tone={state.enabled ? "primary" : "neutral"}
       aria-pressed={state.enabled}
       disabled={!state.available}
-      onClick={state.toggle}
+      onClick={handleClick}
     >
-      <ReadingMode size={13} />
+      <ReadingMode size={14} />
     </IconButton>
   );
 }

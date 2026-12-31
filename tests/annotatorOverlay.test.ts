@@ -88,11 +88,18 @@ describe("annotatorOverlayReducer & AnnotatorOverlayStore", () => {
     assert.equal(calls, 3);
   });
 
-  it("toggles annotations panel via reducer action without closing over state", () => {
+  it("toggles toolbar and annotations panel via reducer actions without closing over state", () => {
     const store = new AnnotatorOverlayStore();
     const actions = createOverlayActions(store);
 
     assert.deepEqual(store.getPanel(), { type: "closed" });
+    actions.toggleToolbar();
+    assert.deepEqual(store.getPanel(), { type: "toolbar" });
+    actions.openPageNote();
+    assert.deepEqual(store.getPanel(), { type: "page-note" });
+    actions.toggleToolbar();
+    assert.deepEqual(store.getPanel(), { type: "closed" });
+
     actions.toggleAnnotations();
     assert.deepEqual(store.getPanel(), { type: "annotations" });
     actions.toggleAnnotations();

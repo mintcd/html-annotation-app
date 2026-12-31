@@ -1,6 +1,8 @@
 export type AnnotatorPanel =
   | { type: "closed" }
-  | { type: "annotations" };
+  | { type: "toolbar" }
+  | { type: "annotations" }
+  | { type: "page-note" };
 
 export type AnnotatorContextualOverlay =
   | { type: "none" }
@@ -28,6 +30,7 @@ export const INITIAL_ANNOTATOR_OVERLAY_STATE: AnnotatorOverlayState = {
 
 export type AnnotatorOverlayAction =
   | { type: "setPanel"; panel: AnnotatorPanel }
+  | { type: "toggleToolbar" }
   | { type: "toggleAnnotations" }
   | { type: "setContextual"; contextual: AnnotatorContextualOverlay }
   | { type: "setDialog"; dialog: AnnotatorDialog }
@@ -70,6 +73,13 @@ export function annotatorOverlayReducer(
       return samePanel(state.panel, action.panel)
         ? state
         : { ...state, panel: action.panel };
+    case "toggleToolbar":
+      return {
+        ...state,
+        panel: state.panel.type === "closed"
+          ? { type: "toolbar" }
+          : { type: "closed" },
+      };
     case "toggleAnnotations":
       return {
         ...state,
@@ -176,7 +186,10 @@ export class AnnotatorOverlayStore {
 
 export type AnnotatorOverlayActions = {
   readonly setPanel: (panel: AnnotatorPanel) => void;
+  readonly openToolbar: () => void;
+  readonly toggleToolbar: () => void;
   readonly openAnnotations: () => void;
+  readonly openPageNote: () => void;
   readonly closePanel: () => void;
   readonly toggleAnnotations: () => void;
   readonly setContextual: (contextual: AnnotatorContextualOverlay) => void;
@@ -196,7 +209,10 @@ export type AnnotatorOverlayActions = {
 export function createOverlayActions(store: AnnotatorOverlayStore): AnnotatorOverlayActions {
   return {
     setPanel: (panel) => store.dispatch({ type: "setPanel", panel }),
+    openToolbar: () => store.dispatch({ type: "setPanel", panel: { type: "toolbar" } }),
+    toggleToolbar: () => store.dispatch({ type: "toggleToolbar" }),
     openAnnotations: () => store.dispatch({ type: "setPanel", panel: { type: "annotations" } }),
+    openPageNote: () => store.dispatch({ type: "setPanel", panel: { type: "page-note" } }),
     closePanel: () => store.dispatch({ type: "setPanel", panel: { type: "closed" } }),
     toggleAnnotations: () => store.dispatch({ type: "toggleAnnotations" }),
     setContextual: (contextual) => store.dispatch({ type: "setContextual", contextual }),

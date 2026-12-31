@@ -1,0 +1,463 @@
+.anchor {
+  position: fixed;
+  z-index: 9998;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.625rem;
+  font-family: var(--ds-font-family-sans);
+  pointer-events: none;
+}
+
+.anchor > * {
+  pointer-events: auto;
+}
+
+.trigger {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 16px;
+  color: #ffffff;
+  background: linear-gradient(145deg, var(--ds-color-blue-500), var(--ds-color-blue-700));
+  box-shadow:
+    0 12px 30px rgba(37, 99, 235, 0.34),
+    0 2px 6px rgba(15, 23, 42, 0.14);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    filter var(--ds-motion-fast) var(--ds-ease-standard),
+    background var(--ds-motion-fast) var(--ds-ease-standard),
+    border-color var(--ds-motion-fast) var(--ds-ease-standard),
+    color var(--ds-motion-fast) var(--ds-ease-standard),
+    box-shadow var(--ds-motion-fast) var(--ds-ease-standard);
+}
+
+.trigger:hover {
+  filter: brightness(1.06);
+}
+
+.trigger:focus-visible {
+  outline: none;
+  box-shadow:
+    var(--ds-focus-ring),
+    0 12px 30px rgba(37, 99, 235, 0.34);
+}
+
+.triggerOpen {
+  border-color: var(--ds-color-border-strong);
+  color: var(--ds-color-text);
+  background: var(--ds-color-surface);
+  box-shadow: var(--ds-shadow-lg);
+}
+
+.triggerOpen:hover {
+  filter: none;
+  background: var(--ds-color-surface-subtle);
+}
+
+.triggerCount {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  display: inline-grid;
+  place-items: center;
+  border: 2px solid var(--ds-color-surface);
+  border-radius: var(--ds-radius-full);
+  color: var(--ds-color-text);
+  background: var(--ds-color-surface);
+  box-shadow: var(--ds-shadow-sm);
+  font-size: 0.625rem;
+  font-weight: var(--ds-font-weight-bold);
+  line-height: 1;
+}
+
+.menu {
+  width: min(18.5rem, calc(100vw - 2rem));
+  overflow: hidden;
+  border: 1px solid var(--ds-color-border);
+  border-radius: 18px;
+  color: var(--ds-color-text);
+  background: var(--ds-color-surface);
+  box-shadow:
+    0 22px 54px rgba(12, 20, 36, 0.18),
+    0 4px 14px rgba(12, 20, 36, 0.08);
+  backdrop-filter: blur(22px);
+  transform-origin: bottom right;
+}
+
+.menuHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.625rem 0.75rem;
+  border-bottom: 1px solid var(--ds-color-border);
+  background: var(--ds-color-surface-subtle);
+}
+
+.menuStatusGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.reloadButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: 28px;
+  padding: 0 0.55rem;
+  border: 1px solid var(--ds-color-border);
+  border-radius: 9px;
+  color: var(--ds-color-text-secondary);
+  background: var(--ds-color-surface);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: var(--ds-font-weight-semibold);
+  cursor: pointer;
+  transition:
+    color var(--ds-motion-fast) var(--ds-ease-standard),
+    background-color var(--ds-motion-fast) var(--ds-ease-standard),
+    border-color var(--ds-motion-fast) var(--ds-ease-standard),
+    box-shadow var(--ds-motion-fast) var(--ds-ease-standard);
+}
+
+.reloadButton:hover:not(:disabled) {
+  color: var(--ds-color-text);
+  border-color: var(--ds-color-border-strong);
+  background: var(--ds-color-surface-hover);
+}
+
+.reloadButton:focus-visible {
+  outline: none;
+  box-shadow: var(--ds-focus-ring);
+}
+
+.reloadButton:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.refreshIcon {
+  display: inline-grid;
+  place-items: center;
+}
+
+.menuList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0.45rem;
+}
+
+.menuDivider {
+  height: 1px;
+  margin: 0.3rem 0.45rem;
+  background: var(--ds-color-border);
+}
+
+.menuItem {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.48rem 0.58rem;
+  border: 0;
+  border-radius: 11px;
+  color: var(--ds-color-text);
+  background: transparent;
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 540;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color var(--ds-motion-fast) var(--ds-ease-standard),
+    color var(--ds-motion-fast) var(--ds-ease-standard),
+    box-shadow var(--ds-motion-fast) var(--ds-ease-standard);
+}
+
+.menuItem:hover:not(:disabled) {
+  background: var(--ds-color-surface-subtle);
+}
+
+.menuItem:active:not(:disabled) {
+  background: var(--ds-color-surface-hover);
+}
+
+.menuItem:focus-visible {
+  outline: none;
+  box-shadow: var(--ds-focus-ring);
+}
+
+.menuItem:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.menuItemIcon {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 9px;
+  color: var(--ds-color-text-secondary);
+  background: var(--ds-color-surface-subtle);
+  transition:
+    color var(--ds-motion-fast) var(--ds-ease-standard),
+    background-color var(--ds-motion-fast) var(--ds-ease-standard);
+}
+
+.menuItem:hover:not(:disabled) .menuItemIcon {
+  color: var(--ds-color-text);
+  background: var(--ds-color-surface-hover);
+}
+
+.menuItemIconActive {
+  color: var(--ds-color-primary);
+  background: var(--ds-color-primary-soft);
+}
+
+.menuItem:hover:not(:disabled) .menuItemIconActive {
+  color: var(--ds-color-primary);
+  background: var(--ds-color-primary-soft-hover);
+}
+
+.menuItemLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menuItemTrailing {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex: 0 0 auto;
+  color: var(--ds-color-text-tertiary);
+}
+
+.menuCountPill {
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--ds-radius-full);
+  color: var(--ds-color-primary);
+  background: var(--ds-color-primary-soft);
+  font-size: 0.7rem;
+  font-weight: var(--ds-font-weight-semibold);
+  line-height: 1;
+}
+
+.menuCountPillEmpty {
+  color: var(--ds-color-text-tertiary);
+  background: var(--ds-color-surface-subtle);
+}
+
+.menuNoteDot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--ds-radius-full);
+  background: var(--ds-color-primary);
+}
+
+.switchTrack {
+  width: 34px;
+  height: 20px;
+  padding: 2px;
+  box-sizing: border-box;
+  border-radius: var(--ds-radius-full);
+  background: var(--ds-color-border-strong);
+  display: inline-flex;
+  align-items: center;
+  transition: background-color var(--ds-motion-fast) var(--ds-ease-standard);
+}
+
+.switchTrackChecked {
+  background: var(--ds-color-primary);
+}
+
+.switchThumb {
+  width: 16px;
+  height: 16px;
+  border-radius: var(--ds-radius-full);
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(12, 20, 36, 0.25);
+  transform: translateX(0);
+  transition: transform var(--ds-motion-fast) var(--ds-ease-standard);
+}
+
+.switchTrackChecked .switchThumb {
+  transform: translateX(14px);
+}
+
+/* Centered workspace modals (Annotations & Page note) */
+
+.modalBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  font-family: var(--ds-font-family-sans);
+}
+
+.modalOverlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: rgba(12, 20, 36, 0.42);
+  backdrop-filter: blur(5px);
+  cursor: default;
+}
+
+.modalCard {
+  position: relative;
+  z-index: 1;
+  width: min(38rem, calc(100dvw - 2rem));
+  max-height: min(44rem, calc(100dvh - 2.5rem));
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+  border: 1px solid var(--ds-color-border);
+  border-radius: 20px;
+  color: var(--ds-color-text);
+  background: var(--ds-color-surface);
+  box-shadow:
+    0 24px 64px rgba(12, 20, 36, 0.22),
+    0 4px 16px rgba(12, 20, 36, 0.1);
+  backdrop-filter: blur(22px);
+}
+
+.modalCardNote {
+  width: min(36rem, calc(100dvw - 2rem));
+  max-height: min(40rem, calc(100dvh - 2.5rem));
+}
+
+.modalHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.95rem 1.125rem;
+  border-bottom: 1px solid var(--ds-color-border);
+  border-radius: 20px 20px 0 0;
+  background: var(--ds-color-surface);
+}
+
+.modalHeaderIdentity {
+  min-width: 0;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 0.7rem;
+}
+
+.modalBrandMark {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 10px;
+  color: var(--ds-color-primary);
+  background: var(--ds-color-primary-soft);
+}
+
+.modalTitleBlock {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.modalTitleRow {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.modalTitle {
+  margin: 0;
+  color: var(--ds-color-text);
+  font-size: 0.95rem;
+  font-weight: var(--ds-font-weight-bold);
+  line-height: 1.25;
+}
+
+.modalSubtitle {
+  overflow: hidden;
+  color: var(--ds-color-text-tertiary);
+  font-size: 0.72rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.modalHeaderActions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.sortTriggerContent {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  white-space: nowrap;
+}
+
+.modalBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.modalBodyNote {
+  padding: 1rem 1.125rem;
+}
+
+.modalFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.65rem 1.125rem;
+  border-top: 1px solid var(--ds-color-border);
+  border-radius: 0 0 20px 20px;
+  color: var(--ds-color-text-tertiary);
+  background: var(--ds-color-surface-subtle);
+  font-size: 0.7rem;
+}
+
+.shortcut {
+  padding: 2px 6px;
+  border: 1px solid var(--ds-color-border);
+  border-radius: var(--ds-radius-sm);
+  color: var(--ds-color-text-secondary);
+  background: var(--ds-color-surface);
+  box-shadow: var(--ds-shadow-sm);
+  font-family: inherit;
+  font-size: 0.65rem;
+}

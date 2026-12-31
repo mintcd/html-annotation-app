@@ -18,7 +18,7 @@ import styles from "./styles/PageNoteEditor.styles";
 type PageNoteEditorProps = {
   note: PageNote | null;
   onSave: (content: string) => Promise<unknown> | unknown;
-  mode?: "compact" | "dashboard";
+  mode?: "compact" | "dashboard" | "modal";
   disabled?: boolean;
 };
 
@@ -158,25 +158,28 @@ export default function PageNoteEditor({
 
   return (
     <section style={styles.section(mode)} aria-label="Page note">
-      <div style={styles.header}>
-        <span id={labelId} style={styles.label}>
-          Page note
-        </span>
-        {status && (
-          <span
-            style={styles.status(status.tone)}
-            role={status.tone === "danger" ? "alert" : undefined}
-          >
-            {status.label}
+      {(mode !== "modal" || status) && (
+        <div style={styles.header}>
+          <span id={labelId} style={styles.label}>
+            {mode === "modal" ? "Note" : "Page note"}
           </span>
-        )}
-      </div>
+          {status && (
+            <span
+              style={styles.status(status.tone)}
+              role={status.tone === "danger" ? "alert" : undefined}
+            >
+              {status.label}
+            </span>
+          )}
+        </div>
+      )}
 
       <div
         className="page-note-editor-surface"
         style={styles.editorSurface(mode, active, editorDisabled)}
         role="textbox"
-        aria-labelledby={labelId}
+        aria-labelledby={mode !== "modal" || status ? labelId : undefined}
+        aria-label={mode === "modal" && !status ? "Page note" : undefined}
         aria-multiline="true"
         aria-disabled={editorDisabled || undefined}
         tabIndex={editorDisabled ? -1 : 0}
