@@ -344,7 +344,7 @@ export default function PageLibrary({
                 options={GROUP_OPTIONS}
                 value={groupBy}
                 onChange={onGroupByChange}
-                align="end"
+                align="start"
                 ariaLabel="Group pages by"
                 className="dashboard-control-select"
                 buttonContent={(
