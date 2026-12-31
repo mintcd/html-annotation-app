@@ -1,56 +1,77 @@
 "use client";
 
 import Image from "next/image";
-import { FormEvent, forwardRef, useEffect, useRef, useState, type RefObject } from "react";
+import { FormEvent, forwardRef, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   FiArrowRight,
+  FiCalendar,
   FiCheck,
   FiCheckCircle,
+  FiChevronDown,
+  FiChevronRight,
   FiClock,
   FiDownloadCloud,
   FiEdit2,
   FiFileText,
+  FiGrid,
   FiLayers,
+  FiList,
   FiLogOut,
   FiPlus,
   FiSearch,
   FiSettings,
+  FiSliders,
   FiTrash2,
   FiUser,
   FiX,
 } from "react-icons/fi";
 import { normalizeUrl } from "../../src/core/utils/url";
-import { normalizeHexColor, type HighlightColorInput } from "../../src/core/domain/records";
-import type { AnnotationPage } from "./types";
-import { formatUpdatedAt, getPageLocation, groupPagesBySite } from "./utils";
+import {
+  normalizeHexColor,
+  resolveHighlightColor,
+  resolveHighlightColorHex,
+  type HighlightColorInput,
+} from "../../src/core/domain/records";
+import { pageDistinctColorIds } from "../../src/core/domain/library";
+import Dropdown from "../Dropdown";
+import type {
+  AnnotationPage,
+  LibraryGroupBy,
+  LibrarySortBy,
+  LibraryViewMode,
+  PageGroup,
+} from "./types";
+import { formatCompactUpdatedAt, formatUpdatedAt, getPageLocation } from "./utils";
 import { useClickOutside } from "@/src/hooks";
-
-const SETTINGS_COLOR_GRID = [
-  '#fff475',
-  '#fbbc04',
-  '#f28b82',
-  '#ff6b6b',
-  '#fdcfe8',
-  '#e6c9ff',
-  '#cbf0f8',
-  '#87ceeb',
-  '#aecbfa',
-  '#a7ffeb',
-  '#90ee90',
-  '#ccff90',
-  '#d7aefb',
-  '#fdd663',
-  '#d3d3d3',
-  '#b0bec5',
-] as const;
 
 const DEFAULT_DRAFT_COLOR = '#87ceeb';
 
+const GROUP_OPTIONS: readonly { readonly value: LibraryGroupBy; readonly label: string }[] = [
+  { value: "website", label: "Website" },
+  { value: "date", label: "Date" },
+  { value: "none", label: "None" },
+];
+
+const SORT_OPTIONS: readonly { readonly value: LibrarySortBy; readonly label: string }[] = [
+  { value: "latestUpdate", label: "Latest update" },
+  { value: "recentlyAdded", label: "Recently added" },
+  { value: "mostHighlights", label: "Most highlights" },
+  { value: "title", label: "Title (A-Z)" },
+];
+
 type PageLibraryProps = {
   pages: AnnotationPage[];
+  groups: PageGroup[];
   totalAnnotations: number;
   totalUrls: number;
   searchQuery: string;
+  sortBy: LibrarySortBy;
+  groupBy: LibraryGroupBy;
+  viewMode: LibraryViewMode;
+  offlineOnly: boolean;
+  hasNoteOnly: boolean;
+  selectedColorIds: readonly string[];
+  nowMs: number;
   loading: boolean;
   enterUrl: string;
   searchInputRef: RefObject<HTMLInputElement | null>;
@@ -67,6 +88,13 @@ type PageLibraryProps = {
   onAnnotateSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onEnterUrlChange: (value: string) => void;
   onSearchQueryChange: (value: string) => void;
+  onSortByChange: (value: LibrarySortBy) => void;
+  onGroupByChange: (value: LibraryGroupBy) => void;
+  onViewModeChange: (value: LibraryViewMode) => void;
+  onToggleOfflineOnly: () => void;
+  onToggleHasNoteOnly: () => void;
+  onToggleColorFilter: (colorId: string) => void;
+  onClearFilters: () => void;
   onSignOut: () => void;
   onSaveHighlightColor: (input: HighlightColorInput) => Promise<void>;
   onDeleteHighlightColor: (id: string) => Promise<void>;
@@ -76,9 +104,17 @@ type PageLibraryProps = {
 
 export default function PageLibrary({
   pages,
+  groups,
   totalAnnotations,
   totalUrls,
   searchQuery,
+  sortBy,
+  groupBy,
+  viewMode,
+  offlineOnly,
+  hasNoteOnly,
+  selectedColorIds,
+  nowMs,
   loading,
   enterUrl,
   searchInputRef,
@@ -95,16 +131,29 @@ export default function PageLibrary({
   onAnnotateSubmit,
   onEnterUrlChange,
   onSearchQueryChange,
+  onSortByChange,
+  onGroupByChange,
+  onViewModeChange,
+  onToggleOfflineOnly,
+  onToggleHasNoteOnly,
+  onToggleColorFilter,
+  onClearFilters,
   onSignOut,
   onSaveHighlightColor,
   onDeleteHighlightColor,
   onTogglePageOffline,
   onSelectPage,
 }: PageLibraryProps) {
-  const groups = groupPagesBySite(pages);
   const hasPages = pages.length > 0;
+  const hasActiveFilters = Boolean(
+    searchQuery.trim()
+    || offlineOnly
+    || hasNoteOnly
+    || selectedColorIds.length > 0,
+  );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [failedLogoSrcs, setFailedLogoSrcs] = useState<Set<string>>(new Set());
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
 
   const settingsWindowRef = useRef<HTMLDivElement>(null);
   useClickOutside(settingsWindowRef as RefObject<HTMLDivElement>, () => setSettingsOpen(false));
@@ -123,6 +172,79 @@ export default function PageLibrary({
     setFailedLogoSrcs((previous) => new Set(previous).add(src));
   };
 
+  const toggleGroupCollapsed = (groupKey: string) => {
+    setCollapsedGroups((previous) => {
+      const next = new Set(previous);
+      if (next.has(groupKey)) next.delete(groupKey);
+      else next.add(groupKey);
+      return next;
+    });
+  };
+
+  const activeGroupLabel =
+    GROUP_OPTIONS.find((option) => option.value === groupBy)?.label ?? "Website";
+  const activeSortLabel =
+    SORT_OPTIONS.find((option) => option.value === sortBy)?.label ?? "Latest update";
+
+  const selectedColorSet = useMemo(() => new Set(selectedColorIds), [selectedColorIds]);
+
+  const renderPageDots = (page: AnnotationPage) => {
+    const colorIds = pageDistinctColorIds(page.annotations).slice(0, 4);
+    if (colorIds.length === 0) return null;
+    return (
+      <span className="dashboard-page-color-dots" aria-hidden="true">
+        {colorIds.map((colorId) => {
+          const entry = resolveHighlightColor(colorId, highlightColors);
+          const hex = resolveHighlightColorHex(colorId, highlightColors);
+          return (
+            <span
+              key={colorId}
+              className="dashboard-page-color-dot"
+              style={{ backgroundColor: hex }}
+              title={entry?.semantics ?? hex}
+            />
+          );
+        })}
+      </span>
+    );
+  };
+
+  const renderOfflineButton = (
+    page: AnnotationPage,
+    title: string,
+    isOffline: boolean,
+    offlineBusy: boolean,
+  ) => (
+    <button
+      type="button"
+      className={`dashboard-page-offline-icon${isOffline ? " is-offline" : ""}`}
+      aria-pressed={isOffline}
+      aria-busy={offlineBusy || undefined}
+      disabled={offlineBusy}
+      aria-label={
+        isOffline
+          ? `Remove offline copy of ${title}`
+          : `Make ${title} available offline`
+      }
+      title={
+        offlineBusy
+          ? isOffline
+            ? "Removing offline copy..."
+            : "Saving offline..."
+          : isOffline
+            ? "Available offline (click to remove)"
+            : "Save for offline access"
+      }
+      onClick={() => void onTogglePageOffline(page.url)}
+    >
+      {isOffline ? (
+        <FiCheckCircle aria-hidden="true" />
+      ) : (
+        <FiDownloadCloud aria-hidden="true" />
+      )}
+    </button>
+  );
+
   return (
     <section className="dashboard-library-view" aria-label="All annotated pages">
       <div className="dashboard-library-view-inner">
@@ -132,45 +254,54 @@ export default function PageLibrary({
               <span className="dashboard-brand-mark" aria-hidden="true">
                 <FiLayers />
               </span>
-              <div>
+              <div className="dashboard-library-heading-row">
                 <h1 className="dashboard-library-title">All pages</h1>
                 {(hasPages || !loading) && (
-                  <p className="dashboard-library-summary">
-                    {searchQuery
-                      ? `${pages.length} result${pages.length === 1 ? "" : "s"} matching "${searchQuery}"`
-                      : `${totalUrls} page${totalUrls === 1 ? "" : "s"} with ${totalAnnotations} highlight${totalAnnotations === 1 ? "" : "s"}`}
-                  </p>
+                  <span className="dashboard-library-summary">
+                    {hasActiveFilters
+                      ? `${pages.length} of ${totalUrls} page${totalUrls === 1 ? "" : "s"}`
+                      : `${totalUrls} page${totalUrls === 1 ? "" : "s"} · ${totalAnnotations} highlight${totalAnnotations === 1 ? "" : "s"}`}
+                  </span>
                 )}
               </div>
             </div>
 
-            <div className="dashboard-settings">
-              <button
-                type="button"
-                className="dashboard-icon-button dashboard-settings-button"
-                onClick={() => setSettingsOpen((open) => !open)}
-                aria-label="Open settings"
-                aria-expanded={settingsOpen}
-                title="Settings"
-              >
-                <FiSettings />
-              </button>
+            <div className="dashboard-library-topbar-right">
+              <div className={`dashboard-sync dashboard-library-sync ${syncTone}`} title={`Sync status: ${syncStatus}`}>
+                <span className="dashboard-sync-state">
+                  <span className="dashboard-sync-dot" aria-hidden="true" />
+                  <span className="dashboard-sync-label">{syncStatus}</span>
+                </span>
+              </div>
 
-              {settingsOpen && (
-                <DashboardSettingsWindow
-                  ref={settingsWindowRef}
-                  accountLabel={accountLabel}
-                  signingOut={signingOut}
-                  signOutError={signOutError}
-                  highlightColors={highlightColors}
-                  highlightColorsLoading={highlightColorsLoading}
-                  highlightColorError={highlightColorError}
-                  onClose={() => setSettingsOpen(false)}
-                  onSignOut={onSignOut}
-                  onSaveHighlightColor={onSaveHighlightColor}
-                  onDeleteHighlightColor={onDeleteHighlightColor}
-                />
-              )}
+              <div className="dashboard-settings">
+                <button
+                  type="button"
+                  className="dashboard-icon-button dashboard-settings-button"
+                  onClick={() => setSettingsOpen((open) => !open)}
+                  aria-label="Open settings"
+                  aria-expanded={settingsOpen}
+                  title="Settings"
+                >
+                  <FiSettings />
+                </button>
+
+                {settingsOpen && (
+                  <DashboardSettingsWindow
+                    ref={settingsWindowRef}
+                    accountLabel={accountLabel}
+                    signingOut={signingOut}
+                    signOutError={signOutError}
+                    highlightColors={highlightColors}
+                    highlightColorsLoading={highlightColorsLoading}
+                    highlightColorError={highlightColorError}
+                    onClose={() => setSettingsOpen(false)}
+                    onSignOut={onSignOut}
+                    onSaveHighlightColor={onSaveHighlightColor}
+                    onDeleteHighlightColor={onDeleteHighlightColor}
+                  />
+                )}
+              </div>
             </div>
           </div>
 
@@ -180,7 +311,7 @@ export default function PageLibrary({
                 id="dashboard-url-input"
                 type="url"
                 className="dashboard-input dashboard-url-input"
-                placeholder="Paste a website or document URL"
+                placeholder="Paste URL to annotate..."
                 value={enterUrl}
                 onChange={(event) => onEnterUrlChange(event.target.value)}
                 aria-label="URL to annotate"
@@ -198,150 +329,360 @@ export default function PageLibrary({
                 className="dashboard-input"
                 value={searchQuery}
                 onChange={(event) => onSearchQueryChange(event.target.value)}
-                placeholder="Search pages and notes"
+                placeholder="Search pages, highlights, notes"
                 aria-label="Search annotations"
               />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="dashboard-search-clear"
+                  onClick={() => onSearchQueryChange("")}
+                  aria-label="Clear search"
+                  title="Clear search"
+                >
+                  <FiX aria-hidden="true" />
+                </button>
+              )}
             </label>
 
-            <div className={`dashboard-sync dashboard-library-sync ${syncTone}`} title={`Sync status: ${syncStatus}`}>
-              <span className="dashboard-sync-state">
-                <span className="dashboard-sync-dot" aria-hidden="true" />
-                <span className="dashboard-sync-copy">
-                  <span className="dashboard-sync-label">Sync · {syncStatus}</span>
-                </span>
-              </span>
+            <div className="dashboard-library-toolbar-actions">
+              <Dropdown
+                options={GROUP_OPTIONS}
+                value={groupBy}
+                onChange={onGroupByChange}
+                align="end"
+                ariaLabel="Group pages by"
+                className="dashboard-control-select"
+                buttonContent={(
+                  <span className="dashboard-select-trigger">
+                    <FiLayers aria-hidden="true" />
+                    <span className="dashboard-select-prefix">Group:</span>
+                    <span>{activeGroupLabel}</span>
+                  </span>
+                )}
+              />
+
+              <Dropdown
+                options={SORT_OPTIONS}
+                value={sortBy}
+                onChange={onSortByChange}
+                align="end"
+                ariaLabel="Sort pages by"
+                className="dashboard-control-select"
+                buttonContent={(
+                  <span className="dashboard-select-trigger">
+                    <FiSliders aria-hidden="true" />
+                    <span>{activeSortLabel}</span>
+                  </span>
+                )}
+              />
+
+              <div className="dashboard-view-toggle" role="group" aria-label="View mode">
+                <button
+                  type="button"
+                  className={`dashboard-view-toggle-button${viewMode === "list" ? " is-active" : ""}`}
+                  onClick={() => onViewModeChange("list")}
+                  aria-pressed={viewMode === "list"}
+                  aria-label="List view"
+                  title="List view"
+                >
+                  <FiList aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className={`dashboard-view-toggle-button${viewMode === "grid" ? " is-active" : ""}`}
+                  onClick={() => onViewModeChange("grid")}
+                  aria-pressed={viewMode === "grid"}
+                  aria-label="Grid view"
+                  title="Grid view"
+                >
+                  <FiGrid aria-hidden="true" />
+                </button>
+              </div>
             </div>
+          </div>
+
+          <div className="dashboard-library-filters" role="group" aria-label="Quick filters">
+            <button
+              type="button"
+              className={`dashboard-filter-chip${offlineOnly ? " is-active" : ""}`}
+              onClick={onToggleOfflineOnly}
+              aria-pressed={offlineOnly}
+            >
+              {offlineOnly ? <FiCheckCircle aria-hidden="true" /> : <FiDownloadCloud aria-hidden="true" />}
+              <span>Offline</span>
+              {offlinePageUrls.size > 0 && (
+                <span className="dashboard-filter-chip-count">{offlinePageUrls.size}</span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              className={`dashboard-filter-chip${hasNoteOnly ? " is-active" : ""}`}
+              onClick={onToggleHasNoteOnly}
+              aria-pressed={hasNoteOnly}
+            >
+              <FiFileText aria-hidden="true" />
+              <span>Has note</span>
+            </button>
+
+            {highlightColors.length > 0 && (
+              <>
+                <span className="dashboard-filter-divider" aria-hidden="true" />
+                {highlightColors.map((color) => {
+                  const active = selectedColorSet.has(color.id);
+                  return (
+                    <button
+                      key={color.id}
+                      type="button"
+                      className={`dashboard-filter-chip dashboard-filter-color-chip${active ? " is-active" : ""}`}
+                      onClick={() => onToggleColorFilter(color.id)}
+                      aria-pressed={active}
+                      title={`Filter by ${color.semantics} (${color.color})`}
+                    >
+                      <span
+                        className="dashboard-filter-color-swatch"
+                        style={{ backgroundColor: color.color }}
+                        aria-hidden="true"
+                      />
+                      <span>{color.semantics}</span>
+                    </button>
+                  );
+                })}
+              </>
+            )}
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                className="dashboard-filter-reset"
+                onClick={onClearFilters}
+              >
+                <FiX aria-hidden="true" />
+                <span>Clear</span>
+              </button>
+            )}
           </div>
         </header>
 
         {!hasPages ? (
           <LibraryEmptyState
             searchQuery={searchQuery}
+            hasActiveFilters={hasActiveFilters}
+            onClearFilters={onClearFilters}
             loading={loading}
           />
         ) : (
           <div className="dashboard-page-groups">
-            {groups.map((group) => (
-              <section key={group.key} className="dashboard-site-section">
-                <div className="dashboard-site-heading">
-                  <span className="dashboard-site-label">
-                    {group.logoSrc && !failedLogoSrcs.has(group.logoSrc) ? (
-                      <Image
-                        className="dashboard-site-logo"
-                        src={group.logoSrc}
-                        alt=""
-                        width={22}
-                        height={22}
-                        loading="lazy"
-                        unoptimized
-                        onError={() => markLogoFailed(group.logoSrc as string)}
-                      />
-                    ) : (
-                      <span className="dashboard-site-logo dashboard-site-logo-fallback" aria-hidden="true">
-                        <FiFileText />
+            {groups.map((group) => {
+              const showGroupHeader = group.kind !== "all";
+              const isCollapsed = showGroupHeader && collapsedGroups.has(group.key);
+              const showItemFavicon = group.kind !== "website";
+
+              return (
+                <section key={group.key} className="dashboard-site-section">
+                  {showGroupHeader && (
+                    <button
+                      type="button"
+                      className="dashboard-site-heading-button"
+                      onClick={() => toggleGroupCollapsed(group.key)}
+                      aria-expanded={!isCollapsed}
+                    >
+                      <span className="dashboard-site-label">
+                        <span className="dashboard-site-chevron" aria-hidden="true">
+                          {isCollapsed ? <FiChevronRight /> : <FiChevronDown />}
+                        </span>
+                        {group.kind === "date" ? (
+                          <span className="dashboard-site-logo dashboard-site-logo-fallback" aria-hidden="true">
+                            <FiCalendar />
+                          </span>
+                        ) : group.logoSrc && !failedLogoSrcs.has(group.logoSrc) ? (
+                          <Image
+                            className="dashboard-site-logo"
+                            src={group.logoSrc}
+                            alt=""
+                            width={18}
+                            height={18}
+                            loading="lazy"
+                            unoptimized
+                            onError={() => markLogoFailed(group.logoSrc as string)}
+                          />
+                        ) : (
+                          <span className="dashboard-site-logo dashboard-site-logo-fallback" aria-hidden="true">
+                            <FiFileText />
+                          </span>
+                        )}
+                        <h2 className="dashboard-site-title">{group.label}</h2>
                       </span>
-                    )}
-                    <h3 className="dashboard-site-title">{group.label}</h3>
-                  </span>
-                  <span className="dashboard-site-count">
-                    {group.pages.length} page{group.pages.length === 1 ? "" : "s"}
-                  </span>
-                </div>
+                      <span className="dashboard-site-count">
+                        {group.pages.length} page{group.pages.length === 1 ? "" : "s"} · {group.annotationCount} highlight{group.annotationCount === 1 ? "" : "s"}
+                      </span>
+                    </button>
+                  )}
 
-                <div className="dashboard-page-grid">
-                  {group.pages.map((page) => {
-                    const location = getPageLocation(page.url);
-                    const title = page.title || page.siteTitle || location.host;
-                    const normalizedUrl = normalizeUrl(page.url);
-                    const showLogo = page.siteLogoSrc && !failedLogoSrcs.has(page.siteLogoSrc);
-                    const notePreview = page.pageNote?.content.replace(/\s+/g, " ").trim();
-                    const isOffline = offlinePageUrls.has(normalizedUrl);
-                    const offlineBusy = togglingOfflineUrls.has(normalizedUrl);
+                  {!isCollapsed && (
+                    viewMode === "list" ? (
+                      <div className="dashboard-page-list" role="list">
+                        {group.pages.map((page) => {
+                          const location = getPageLocation(page.url);
+                          const title = page.title || page.siteTitle || location.host;
+                          const normalizedUrl = normalizeUrl(page.url);
+                          const showLogo = showItemFavicon && page.siteLogoSrc && !failedLogoSrcs.has(page.siteLogoSrc);
+                          const notePreview = page.pageNote?.content.replace(/\s+/g, " ").trim();
+                          const isOffline = offlinePageUrls.has(normalizedUrl);
+                          const offlineBusy = togglingOfflineUrls.has(normalizedUrl);
+                          const displayTimestamp = sortBy === "recentlyAdded" ? page.timestamp : page.uploadedAt;
+                          const pathText = showItemFavicon ? `${location.host}${location.path}` : location.path;
 
-                    return (
-                      <article key={page.url} className="dashboard-page-card">
-                        <button
-                          type="button"
-                          className="dashboard-page-card-body"
-                          onClick={() => onSelectPage(normalizedUrl)}
-                          aria-label={`Open annotations for ${title}`}
-                        >
-                          <span className="dashboard-page-card-top">
-                            <span className="dashboard-page-card-icon" aria-hidden="true">
-                              {showLogo ? (
-                                <Image
-                                  className="dashboard-page-card-logo"
-                                  src={page.siteLogoSrc as string}
-                                  alt=""
-                                  width={20}
-                                  height={20}
-                                  loading="lazy"
-                                  unoptimized
-                                  onError={() => markLogoFailed(page.siteLogoSrc as string)}
-                                />
-                              ) : (
-                                <FiFileText />
-                              )}
-                            </span>
-                            <span className="dashboard-page-card-count">
-                              {page.annotations.length}
-                            </span>
-                          </span>
-                          <span className="dashboard-page-card-title">{title}</span>
-                          <span className="dashboard-page-card-url" title={page.url}>
-                            {location.path}
-                          </span>
-                          {notePreview && (
-                            <span className="dashboard-page-card-note">
-                              {notePreview}
-                            </span>
-                          )}
-                        </button>
-                        <div className="dashboard-page-card-footer">
-                          <span className="dashboard-page-card-date">
-                            <FiClock aria-hidden="true" />
-                            {formatUpdatedAt(page.uploadedAt)}
-                          </span>
-                          <button
-                            type="button"
-                            className={`dashboard-page-card-offline${isOffline ? " is-offline" : ""}`}
-                            aria-pressed={isOffline}
-                            aria-busy={offlineBusy || undefined}
-                            disabled={offlineBusy}
-                            aria-label={
-                              isOffline
-                                ? `Remove offline copy of ${title}`
-                                : `Make ${title} available offline`
-                            }
-                            title={
-                              isOffline
-                                ? "Available offline (click to remove)"
-                                : "Make available offline"
-                            }
-                            onClick={() => void onTogglePageOffline(page.url)}
-                          >
-                            {isOffline ? (
-                              <FiCheckCircle aria-hidden="true" />
-                            ) : (
-                              <FiDownloadCloud aria-hidden="true" />
-                            )}
-                            <span>
-                              {offlineBusy
-                                ? isOffline
-                                  ? "Removing..."
-                                  : "Saving..."
-                                : isOffline
-                                  ? "Offline"
-                                  : "Save offline"}
-                            </span>
-                          </button>
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              </section>
-            ))}
+                          return (
+                            <article key={page.url} className="dashboard-page-row" role="listitem">
+                              <button
+                                type="button"
+                                className="dashboard-page-row-body"
+                                onClick={() => onSelectPage(normalizedUrl)}
+                                aria-label={`Open annotations for ${title}`}
+                              >
+                                {showItemFavicon && (
+                                  <span className="dashboard-page-row-icon" aria-hidden="true">
+                                    {showLogo ? (
+                                      <Image
+                                        className="dashboard-page-row-logo"
+                                        src={page.siteLogoSrc as string}
+                                        alt=""
+                                        width={16}
+                                        height={16}
+                                        loading="lazy"
+                                        unoptimized
+                                        onError={() => markLogoFailed(page.siteLogoSrc as string)}
+                                      />
+                                    ) : (
+                                      <FiFileText />
+                                    )}
+                                  </span>
+                                )}
+                                <span className="dashboard-page-row-copy">
+                                  <span className="dashboard-page-row-title">{title}</span>
+                                  <span className="dashboard-page-row-url" title={page.url}>
+                                    {pathText}
+                                  </span>
+                                </span>
+                                <span className="dashboard-page-row-meta">
+                                  {renderPageDots(page)}
+                                  {notePreview && (
+                                    <span
+                                      className="dashboard-page-row-note-badge"
+                                      title={`Note: ${notePreview}`}
+                                      aria-label="Has page note"
+                                    >
+                                      <FiFileText aria-hidden="true" />
+                                    </span>
+                                  )}
+                                  <span
+                                    className="dashboard-page-count-badge"
+                                    title={`${page.annotations.length} highlight${page.annotations.length === 1 ? "" : "s"}`}
+                                  >
+                                    {page.annotations.length}
+                                  </span>
+                                  <span
+                                    className="dashboard-page-row-date"
+                                    title={formatUpdatedAt(displayTimestamp)}
+                                  >
+                                    {formatCompactUpdatedAt(displayTimestamp, nowMs)}
+                                  </span>
+                                </span>
+                              </button>
+                              <div className="dashboard-page-row-actions">
+                                {renderOfflineButton(page, title, isOffline, offlineBusy)}
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="dashboard-page-grid">
+                        {group.pages.map((page) => {
+                          const location = getPageLocation(page.url);
+                          const title = page.title || page.siteTitle || location.host;
+                          const normalizedUrl = normalizeUrl(page.url);
+                          const showLogo = showItemFavicon && page.siteLogoSrc && !failedLogoSrcs.has(page.siteLogoSrc);
+                          const notePreview = page.pageNote?.content.replace(/\s+/g, " ").trim();
+                          const isOffline = offlinePageUrls.has(normalizedUrl);
+                          const offlineBusy = togglingOfflineUrls.has(normalizedUrl);
+                          const displayTimestamp = sortBy === "recentlyAdded" ? page.timestamp : page.uploadedAt;
+                          const pathText = showItemFavicon ? `${location.host}${location.path}` : location.path;
+
+                          return (
+                            <article key={page.url} className="dashboard-page-card">
+                              <button
+                                type="button"
+                                className="dashboard-page-card-body"
+                                onClick={() => onSelectPage(normalizedUrl)}
+                                aria-label={`Open annotations for ${title}`}
+                              >
+                                <span className="dashboard-page-card-top">
+                                  <span className="dashboard-page-card-heading">
+                                    {showItemFavicon && (
+                                      <span className="dashboard-page-card-icon" aria-hidden="true">
+                                        {showLogo ? (
+                                          <Image
+                                            className="dashboard-page-card-logo"
+                                            src={page.siteLogoSrc as string}
+                                            alt=""
+                                            width={16}
+                                            height={16}
+                                            loading="lazy"
+                                            unoptimized
+                                            onError={() => markLogoFailed(page.siteLogoSrc as string)}
+                                          />
+                                        ) : (
+                                          <FiFileText />
+                                        )}
+                                      </span>
+                                    )}
+                                    <span className="dashboard-page-card-title">{title}</span>
+                                  </span>
+                                  <span
+                                    className="dashboard-page-count-badge"
+                                    title={`${page.annotations.length} highlight${page.annotations.length === 1 ? "" : "s"}`}
+                                  >
+                                    {page.annotations.length}
+                                  </span>
+                                </span>
+
+                                <span className="dashboard-page-card-url" title={page.url}>
+                                  {pathText}
+                                </span>
+
+                                {notePreview && (
+                                  <span className="dashboard-page-card-note" title={notePreview}>
+                                    <FiFileText aria-hidden="true" />
+                                    <span>{notePreview}</span>
+                                  </span>
+                                )}
+                              </button>
+
+                              <div className="dashboard-page-card-footer">
+                                <span className="dashboard-page-card-footer-meta">
+                                  <span
+                                    className="dashboard-page-card-date"
+                                    title={formatUpdatedAt(displayTimestamp)}
+                                  >
+                                    <FiClock aria-hidden="true" />
+                                    {formatCompactUpdatedAt(displayTimestamp, nowMs)}
+                                  </span>
+                                  {renderPageDots(page)}
+                                </span>
+                                {renderOfflineButton(page, title, isOffline, offlineBusy)}
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    )
+                  )}
+                </section>
+              );
+            })}
           </div>
         )}
       </div>
@@ -554,25 +895,6 @@ const DashboardSettingsWindow = forwardRef<HTMLDivElement, DashboardSettingsWind
             </div>
 
             <form className="dashboard-settings-color-form" onSubmit={(event) => void submitColor(event)}>
-              <div className="dashboard-settings-picker-grid" role="grid" aria-label="Color choices">
-                {SETTINGS_COLOR_GRID.map((color) => {
-                  const isSelected = normalizedDraftColor === color;
-                  return (
-                    <button
-                      key={color}
-                      type="button"
-                      className={`dashboard-settings-picker-swatch${isSelected ? ' is-selected' : ''}`}
-                      style={{ backgroundColor: color }}
-                      onClick={() => setDraftColor(color)}
-                      aria-label={`Choose ${color}`}
-                      aria-pressed={isSelected}
-                    >
-                      {isSelected && <FiCheck aria-hidden="true" />}
-                    </button>
-                  );
-                })}
-              </div>
-
               <div className="dashboard-settings-color-fields">
                 <label className="dashboard-settings-field dashboard-settings-color-field">
                   <span>Color</span>
@@ -646,22 +968,28 @@ const DashboardSettingsWindow = forwardRef<HTMLDivElement, DashboardSettingsWind
 
 type LibraryEmptyStateProps = Pick<
   PageLibraryProps,
-  "searchQuery" | "loading"
->;
+  "searchQuery" | "loading" | "onClearFilters"
+> & {
+  hasActiveFilters: boolean;
+};
 
 function LibraryEmptyState({
   searchQuery,
+  hasActiveFilters,
+  onClearFilters,
   loading,
 }: LibraryEmptyStateProps) {
   const { icon, title, description } = loading
     ? { icon: <FiClock />, title: "Loading annotated pages", description: null }
-    : searchQuery
+    : hasActiveFilters
       ? {
-          icon: <FiSearch />,
-          title: "Nothing found",
-          description: `No page, highlight, or note matches "${searchQuery}".`,
-        }
-      : { icon: <FiFileText />, title: "No annotated pages yet", description: "Add a page to begin." };
+        icon: <FiSearch />,
+        title: "Nothing matches",
+        description: searchQuery.trim()
+          ? `No page, highlight, or note matches "${searchQuery.trim()}" with the current filters.`
+          : "No pages match the active filters.",
+      }
+      : { icon: <FiFileText />, title: "No annotated pages yet", description: "Paste a URL above to begin annotating." };
 
   return (
     <section className="dashboard-empty" aria-busy={loading}>
@@ -671,6 +999,18 @@ function LibraryEmptyState({
         </div>
         <h2 className="dashboard-empty-title">{title}</h2>
         {description && <p className="dashboard-empty-description">{description}</p>}
+        {!loading && hasActiveFilters && (
+          <div className="dashboard-empty-actions">
+            <button
+              type="button"
+              className="dashboard-button dashboard-button-secondary"
+              onClick={onClearFilters}
+            >
+              <FiX aria-hidden="true" />
+              Clear filters
+            </button>
+          </div>
+        )}
       </div>
     </section>
   );

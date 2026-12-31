@@ -11,7 +11,7 @@ import {
 } from '../src/core/annotation/model.ts';
 import { annotationFromRow } from '../src/core/domain/records.ts';
 import {
-  applyAnnotationHighlights,
+  highlightAnnotations,
   createTextAnchor,
   createTextIndex,
   findBestContentNode,
@@ -242,7 +242,7 @@ test('SEP real page: reloaded quote matching offset 0 must not teleport to <h1>'
     assert.ok(anchor.prefix.length > 0, 'bibliography occurrence has non-empty prefix');
 
     const reloaded = dehydrateForReload('ann-bib-cc', anchor);
-    const result = applyAnnotationHighlights([reloaded], env.root, { logFailures: false });
+    const result = highlightAnnotations([reloaded], env.root, { logFailures: false });
 
     assert.equal(result.matched.length, 1);
     const spans = env.root.querySelectorAll('span.highlighted-text[data-highlight-id="ann-bib-cc"]');
@@ -281,7 +281,7 @@ test('SEP real page: selection with leading/trailing spaces on repeated phrase s
     assert.ok(anchor);
 
     const reloaded = dehydrateForReload('ann-ws-tm', anchor);
-    const result = applyAnnotationHighlights([reloaded], env.root, { logFailures: false });
+    const result = highlightAnnotations([reloaded], env.root, { logFailures: false });
 
     assert.equal(
       result.failed.length,
@@ -338,7 +338,7 @@ test('SEP real page: clean reload without page changes should not emit spurious 
     const anchor = createTextAnchor(env.root, range);
     assert.ok(anchor);
     const reloaded = dehydrateForReload('ann-clean-reload', anchor);
-    const result = applyAnnotationHighlights([reloaded], env.root, { logFailures: false });
+    const result = highlightAnnotations([reloaded], env.root, { logFailures: false });
 
     assert.equal(result.matched.length, 1);
     assert.equal(
@@ -395,7 +395,7 @@ test('SEP real page: minifying/reformatting inter-paragraph HTML whitespace must
       sibling = next;
     }
 
-    const result = applyAnnotationHighlights([reloaded], env.root, { logFailures: false });
+    const result = highlightAnnotations([reloaded], env.root, { logFailures: false });
     assert.equal(
       result.matched.length,
       1,
@@ -438,7 +438,7 @@ test('SEP real page: 1-character edit immediately adjacent to a repeated phrase 
     mutateChar(afterChar, '!');
     mutateChar(beforeChar, ';');
 
-    const result = applyAnnotationHighlights([reloaded], env.root, { logFailures: false });
+    const result = highlightAnnotations([reloaded], env.root, { logFailures: false });
     assert.equal(
       result.matched.length,
       1,
@@ -480,7 +480,7 @@ test('SEP real page: minor 1-word editorial typo fix inside a long quote (resili
       'groundwork for what has come to be known',
     );
 
-    const result = applyAnnotationHighlights([reloaded], env.root, { logFailures: false });
+    const result = highlightAnnotations([reloaded], env.root, { logFailures: false });
     assert.equal(
       result.matched.length,
       1,
@@ -511,7 +511,7 @@ test('SEP real page: cross-paragraph highlight across trailing <sup>[5]</sup> mu
     const anchor = createTextAnchor(env.root, range);
     assert.ok(anchor);
     const reloaded = dehydrateForReload('ann-sup-tail', anchor);
-    const result = applyAnnotationHighlights([reloaded], env.root, { logFailures: false });
+    const result = highlightAnnotations([reloaded], env.root, { logFailures: false });
 
     assert.equal(result.matched.length, 1);
     const p13Spans = p13.querySelectorAll('span.highlighted-text[data-highlight-id="ann-sup-tail"]');
@@ -544,7 +544,7 @@ test('SEP real page: multi-row highlight across formula-heavy table must keep va
     const anchor = createTextAnchor(env.root, range);
     assert.ok(anchor);
     const reloaded = dehydrateForReload('ann-table', anchor);
-    const result = applyAnnotationHighlights([reloaded], env.root, { logFailures: false });
+    const result = highlightAnnotations([reloaded], env.root, { logFailures: false });
 
     assert.equal(result.matched.length, 1);
 
@@ -584,7 +584,7 @@ test('SEP real page: dense 31-formula paragraph round-trips cleanly without wrap
     assert.ok(!anchor.exact.includes('\\text{'), 'TeX script source must not leak into exact quote');
 
     const reloaded = dehydrateForReload('ann-dense-math', anchor);
-    const result = applyAnnotationHighlights([reloaded], env.root, { logFailures: false });
+    const result = highlightAnnotations([reloaded], env.root, { logFailures: false });
     assert.equal(result.matched.length, 1);
 
     const wrappedScripts = denseP.querySelectorAll('span.highlighted-text script');
@@ -613,7 +613,7 @@ test('SEP real page: display equation inside <li> round-trips cleanly without wr
     const anchor = createTextAnchor(env.root, range);
     assert.ok(anchor);
     const reloaded = dehydrateForReload('ann-display-li', anchor);
-    const result = applyAnnotationHighlights([reloaded], env.root, { logFailures: false });
+    const result = highlightAnnotations([reloaded], env.root, { logFailures: false });
 
     assert.equal(result.matched.length, 1);
     const wrappedScripts = displayLi.querySelectorAll('span.highlighted-text script');
@@ -637,7 +637,7 @@ test('SEP real page: duplicated formula heading resolves inside #main-text rathe
     assert.ok(anchor);
 
     const reloaded = dehydrateForReload('ann-math-heading', anchor);
-    const result = applyAnnotationHighlights([reloaded], env.root, { logFailures: false });
+    const result = highlightAnnotations([reloaded], env.root, { logFailures: false });
     assert.equal(result.matched.length, 1);
 
     const span = env.root.querySelector('span.highlighted-text[data-highlight-id="ann-math-heading"]');
@@ -679,7 +679,7 @@ test('SEP real page: batch overlapping and nested highlights across paragraphs a
     const crossAnn = dehydrateForReload('ov-cross', createTextAnchor(env.root, crossRange, index)!);
 
     const all = [...anchors, tailAnn, crossAnn];
-    const result = applyAnnotationHighlights(all, env.root, { logFailures: false });
+    const result = highlightAnnotations(all, env.root, { logFailures: false });
 
     assert.equal(result.failed.length, 0, `Batch overlap had failures: ${result.failed.map((f) => f.error)}`);
     assert.equal(result.matched.length, all.length);
@@ -749,7 +749,7 @@ test('SEP real page: annotation in #preamble must survive if #bibliography is ab
     // Removing #bibliography pushes #main-text over the 90% threshold of #aueditable.
     env.document.getElementById('bibliography')?.remove();
     const newRoot = findBestContentNode(env.document.body);
-    const result = applyAnnotationHighlights([reloaded], newRoot, { logFailures: false });
+    const result = highlightAnnotations([reloaded], newRoot, { logFailures: false });
 
     assert.equal(
       result.matched.length,

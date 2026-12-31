@@ -22,7 +22,7 @@ type InPageAnnoApi = {
   findBestContentNode: (root: HTMLElement, threshold?: number, minTotal?: number) => HTMLElement;
   createTextIndex: (root: HTMLElement) => TextIndex;
   createTextAnchor: (root: HTMLElement, range: Range, index?: TextIndex) => TextAnchor | null;
-  applyAnnotationHighlights: (
+  highlightAnnotations: (
     annotations: readonly Annotation[],
     root: HTMLElement,
     options?: { logFailures?: boolean },
@@ -147,7 +147,7 @@ describe('Real Chromium full-page SEP Computational Complexity reconstruction', 
             html: '', color: '#87ceeb', comment: '', createdAt: '', updatedAt: '',
           },
         });
-        const res = api.applyAnnotationHighlights([reloaded], root, { logFailures: false });
+        const res = api.highlightAnnotations([reloaded], root, { logFailures: false });
         const span = root.querySelector('span.highlighted-text[data-highlight-id="chrome-bib-cc"]');
         return {
           matched: res.matched.length,
@@ -200,7 +200,7 @@ describe('Real Chromium full-page SEP Computational Complexity reconstruction', 
             html: '', color: '#87ceeb', comment: '', createdAt: '', updatedAt: '',
           },
         });
-        api.applyAnnotationHighlights([reloaded], root, { logFailures: false });
+        api.highlightAnnotations([reloaded], root, { logFailures: false });
         return {
           p13Spans: p13.querySelectorAll('span.highlighted-text[data-highlight-id="chrome-sup-cross"]').length,
           p14Spans: p14.querySelectorAll('span.highlighted-text[data-highlight-id="chrome-sup-cross"]').length,
@@ -240,7 +240,7 @@ describe('Real Chromium full-page SEP Computational Complexity reconstruction', 
             html: '', color: '#87ceeb', comment: '', createdAt: '', updatedAt: '',
           },
         });
-        const res = api.applyAnnotationHighlights([reloaded], root, { logFailures: false });
+        const res = api.highlightAnnotations([reloaded], root, { logFailures: false });
         const spans = Array.from(
           root.querySelectorAll<HTMLSpanElement>('span.highlighted-text[data-highlight-id="chrome-sqrt-end"]'),
         );
@@ -297,7 +297,7 @@ describe('Real Chromium full-page SEP Computational Complexity reconstruction', 
             html: '', color: '#87ceeb', comment: '', createdAt: '', updatedAt: '',
           },
         });
-        const res = api.applyAnnotationHighlights([reloaded], root, { logFailures: false });
+        const res = api.highlightAnnotations([reloaded], root, { logFailures: false });
         return {
           matched: res.matched.length,
           invalidTableSpans: table.querySelectorAll(
@@ -388,7 +388,7 @@ describe('Real Chromium full-page SEP Computational Complexity reconstruction', 
           return { id, expectedStart: start, expectedEnd: end, dehydrated };
         });
 
-        const res = api.applyAnnotationHighlights(
+        const res = api.highlightAnnotations(
           expected.map((e) => e.dehydrated),
           root,
           { logFailures: false },
@@ -467,7 +467,7 @@ describe('Real Chromium full-page SEP Computational Complexity reconstruction', 
 
         document.getElementById('bibliography')?.remove();
         const driftedRoot = api.findBestContentNode(document.body);
-        const res = api.applyAnnotationHighlights([reloaded], driftedRoot, { logFailures: false });
+        const res = api.highlightAnnotations([reloaded], driftedRoot, { logFailures: false });
         return {
           initialRootId: initialRoot.id,
           driftedRootId: driftedRoot.id,

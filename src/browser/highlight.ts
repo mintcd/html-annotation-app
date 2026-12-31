@@ -6,25 +6,6 @@ export type HighlightBatchItem = {
   readonly id: string;
 };
 
-
-function findFirstTextNode(element: Element | null, doc: Document): Text | null {
-  if (!element) return null;
-  const walker = doc.createTreeWalker(element, NodeFilter.SHOW_TEXT, null);
-  return walker.nextNode() as Text;
-}
-
-function findLastTextNode(element: Element | null, doc: Document): Text | null {
-  if (!element) return null;
-  const walker = doc.createTreeWalker(element, NodeFilter.SHOW_TEXT, null);
-  let last: Text | null = null;
-  let node = walker.nextNode() as Text;
-  while (node) {
-    last = node;
-    node = walker.nextNode() as Text;
-  }
-  return last;
-}
-
 function wrapSingleNode(node: Node, color: string, id: string): void {
   const parent = node.parentNode;
   if (!parent) return;
@@ -82,7 +63,7 @@ type ApplyAnnotationHighlightOptions = {
  * identical highlights). Returns `anchorRepairs` as data instead of performing
  * hidden background sync I/O.
  */
-export function applyAnnotationHighlights(
+export function highlightAnnotations(
   annotations: readonly Annotation[],
   root: HTMLElement,
   options: ApplyAnnotationHighlightOptions = {},

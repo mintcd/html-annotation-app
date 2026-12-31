@@ -1,16 +1,14 @@
-export interface AnnotationPage {
-  url: string;
-  filename: string;
-  timestamp: string;
-  title?: string;
-  siteTitle?: string;
-  siteLogoSrc?: string;
-  count: number;
-  annotations: Annotation[];
-  pageNote: PageNote | null;
-  blobUrl: string;
-  uploadedAt: string;
-}
+import type {
+  LibraryGroupBy,
+  LibraryPageGroup,
+  LibraryPageSummary,
+  LibrarySortBy,
+  LibraryViewMode,
+} from "../../src/core/domain/library";
+
+export type AnnotationPage = LibraryPageSummary;
+export type PageGroup = LibraryPageGroup;
+export type { LibraryGroupBy, LibrarySortBy, LibraryViewMode };
 
 export type EditingCommentState = {
   pageUrl: string;
@@ -18,9 +16,8 @@ export type EditingCommentState = {
   comment: string;
 };
 
-export type PageGroup = {
-  key: string;
-  label: string;
-  logoSrc?: string;
-  pages: AnnotationPage[];
+export type DashboardPreferences = {
+  readonly sortBy: LibrarySortBy;
+  readonly groupBy: LibraryGroupBy;
+  readonly viewMode: LibraryViewMode;
 };

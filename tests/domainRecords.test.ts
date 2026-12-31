@@ -21,6 +21,10 @@ import {
   buildPageDeletePlan,
   composeLibraryPages,
   filterLibraryPages,
+  filterLibraryPagesWithOptions,
+  groupLibraryPages,
+  pageDistinctColorIds,
+  sortLibraryPages,
 } from "../src/core/domain/library.ts";
 
 test("normalizes 3- and 6-digit hex colors, validates inputs, and hydrates UUID highlight colors", () => {
@@ -166,4 +170,97 @@ test("selects latest page note, filters library pages, and plans atomic page del
     annotationIds: ["a1"],
     pageNoteIds: ["n1", "n2"],
   });
+});
+
+test("computes true latest activity, sorts, groups by website/date/none, and applies quick filters", () => {
+  const blueId = FALLBACK_HIGHLIGHT_COLOR_ID;
+  const greenId = "00000000-0000-4000-8000-00000090ee90";
+  const redId = "00000000-0000-4000-8000-000000ff6b6b";
+
+  const websites: Website[] = [
+    { id: "alpha-dev", origin: "https://alpha.dev", title: "Alpha Docs", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" },
+    { id: "zeta-io", origin: "https://zeta.io", title: "Zeta Blog", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" },
+  ];
+  const pages: Page[] = [
+    { id: "p-old", website_id: "alpha-dev", url: "https://alpha.dev/guide", title: "Guide", created_at: "2026-10-01T10:00:00Z", updated_at: "2026-10-01T10:00:00Z" },
+    { id: "p-active", website_id: "zeta-io", url: "https://zeta.io/post", title: "Active Post", created_at: "2026-12-01T10:00:00Z", updated_at: "2026-12-01T10:00:00Z" },
+    { id: "p-new", website_id: "alpha-dev", url: "https://alpha.dev/fresh", title: "Fresh Page", created_at: "2026-12-30T10:00:00Z", updated_at: "2026-12-30T10:00:00Z" },
+  ];
+  const annotations: Annotation[] = [
+    // Old page was never touched again, but has 3 highlights
+    { id: "a1", page_id: "p-old", text: "one", color: blueId, created_at: "2026-10-01T11:00:00Z", updated_at: "2026-10-01T11:00:00Z", position: { version: 1, start: 0, end: 3, exact: "one", prefix: "", suffix: "" } },
+    { id: "a2", page_id: "p-old", text: "two", color: greenId, created_at: "2026-10-01T11:01:00Z", updated_at: "2026-10-01T11:01:00Z", position: { version: 1, start: 0, end: 3, exact: "two", prefix: "", suffix: "" } },
+    { id: "a3", page_id: "p-old", text: "three", color: greenId, created_at: "2026-10-01T11:02:00Z", updated_at: "2026-10-01T11:02:00Z", position: { version: 1, start: 0, end: 5, exact: "three", prefix: "", suffix: "" } },
+    // Active Post got a brand-new annotation today even though Page.updated_at is older
+    { id: "a4", page_id: "p-active", text: "fresh highlight", color: redId, created_at: "2026-12-31T09:00:00Z", updated_at: "2026-12-31T09:00:00Z", position: { version: 1, start: 0, end: 15, exact: "fresh highlight", prefix: "", suffix: "" } },
+  ];
+  const notes: PageNote[] = [
+    { id: "n1", page_id: "p-new", content: "Summary note", format: "plain_text", created_at: "2026-12-30T12:00:00Z", updated_at: "2026-12-30T12:00:00Z" },
+  ];
+
+  const composed = composeLibraryPages({
+    pages,
+    annotations,
+    pageNotes: notes,
+    websites,
+    siteMetadataByOrigin: {},
+  });
+
+  // Latest update reflects annotation/note edits, not only Page.updated_at.
+  assert.deepEqual(composed.map((p) => p.id), ["p-active", "p-new", "p-old"]);
+  assert.equal(composed[0].uploadedAt, "2026-12-31T09:00:00Z");
+  assert.equal(composed[1].uploadedAt, "2026-12-30T12:00:00Z");
+
+  assert.deepEqual(
+    sortLibraryPages(composed, "recentlyAdded").map((p) => p.id),
+    ["p-new", "p-active", "p-old"],
+  );
+  assert.deepEqual(
+    sortLibraryPages(composed, "mostHighlights").map((p) => p.id),
+    ["p-old", "p-active", "p-new"],
+  );
+  assert.deepEqual(
+    sortLibraryPages(composed, "title").map((p) => p.id),
+    ["p-active", "p-new", "p-old"],
+  );
+
+  // Distinct color IDs ordered by frequency on a page.
+  const oldPage = composed.find((p) => p.id === "p-old")!;
+  assert.deepEqual(pageDistinctColorIds(oldPage.annotations), [greenId, blueId]);
+
+  const nowMs = Date.parse("2026-12-31T12:00:00Z");
+
+  // Website groups follow active sort order (Zeta Blog first under latestUpdate, Alpha Docs first under title).
+  const bySiteLatest = groupLibraryPages(composed, "website", "latestUpdate", nowMs);
+  assert.deepEqual(bySiteLatest.map((g) => g.label), ["Zeta Blog", "Alpha Docs"]);
+  const bySiteTitle = groupLibraryPages(composed, "website", "title", nowMs);
+  assert.deepEqual(bySiteTitle.map((g) => g.label), ["Alpha Docs", "Zeta Blog"]);
+
+  // Date groups bucket into Today, Yesterday, Older without empty buckets.
+  const byDate = groupLibraryPages(composed, "date", "latestUpdate", nowMs);
+  assert.deepEqual(byDate.map((g) => g.label), ["Today", "Yesterday", "Older"]);
+  assert.deepEqual(byDate[0].pages.map((p) => p.id), ["p-active"]);
+  assert.deepEqual(byDate[1].pages.map((p) => p.id), ["p-new"]);
+  assert.deepEqual(byDate[2].pages.map((p) => p.id), ["p-old"]);
+
+  // None returns one flat sorted group.
+  const flat = groupLibraryPages(composed, "none", "mostHighlights", nowMs);
+  assert.equal(flat.length, 1);
+  assert.equal(flat[0].kind, "all");
+  assert.deepEqual(flat[0].pages.map((p) => p.id), ["p-old", "p-active", "p-new"]);
+
+  // Combined quick filters (offline, has note, color IDs).
+  const offlineSet = new Set(["https://zeta.io/post", "https://alpha.dev/fresh"]);
+  assert.deepEqual(
+    filterLibraryPagesWithOptions(composed, { offlineOnly: true, offlinePageUrls: offlineSet }).map((p) => p.id),
+    ["p-active", "p-new"],
+  );
+  assert.deepEqual(
+    filterLibraryPagesWithOptions(composed, { hasNoteOnly: true }).map((p) => p.id),
+    ["p-new"],
+  );
+  assert.deepEqual(
+    filterLibraryPagesWithOptions(composed, { colorIds: [redId] }).map((p) => p.id),
+    ["p-active"],
+  );
 });

@@ -5,7 +5,7 @@ import {
   normalizeWebpageStorageSearch,
   scopedWebpageStorageKey,
   normalizeWebpageStoragePath,
-} from '../src/core/frame/pastedHtml.ts';
+} from '../src/core/frame/pasted-html.ts';
 
 test('normalizes leading and trailing slashes from storage paths', () => {
   assert.equal(normalizeWebpageStoragePath('/article/10.1007/'), 'article/10.1007');

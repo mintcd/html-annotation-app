@@ -7,7 +7,7 @@ import {
   isJsonOnly,
   transformFetchedFrameHtml,
   transformStoredFrameHtml,
-} from "../src/core/frame/transformHtml.ts";
+} from "../src/core/frame/rewrite-html.ts";
 
 test("transformStoredFrameHtml disables executable scripts, inline handlers, refresh meta, and nested srcdoc", () => {
   const output = transformStoredFrameHtml({

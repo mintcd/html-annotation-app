@@ -1,5 +1,64 @@
-import { normalizeUrl } from "../../src/core/utils/url";
-import type { AnnotationPage, PageGroup } from "./types";
+import type {
+  DashboardPreferences,
+  LibraryGroupBy,
+  LibrarySortBy,
+  LibraryViewMode,
+} from "./types";
+
+const PREFERENCES_STORAGE_KEY = "html-annotation:dashboard-preferences:v1";
+
+const DEFAULT_PREFERENCES: DashboardPreferences = {
+  sortBy: "latestUpdate",
+  groupBy: "website",
+  viewMode: "grid",
+};
+
+const VALID_SORT_BY = new Set<LibrarySortBy>([
+  "latestUpdate",
+  "recentlyAdded",
+  "mostHighlights",
+  "title",
+]);
+
+const VALID_GROUP_BY = new Set<LibraryGroupBy>([
+  "website",
+  "date",
+  "none",
+]);
+
+const VALID_VIEW_MODE = new Set<LibraryViewMode>(["list", "grid"]);
+
+export function readDashboardPreferences(): DashboardPreferences {
+  if (typeof window === "undefined") return DEFAULT_PREFERENCES;
+
+  try {
+    const raw = window.localStorage.getItem(PREFERENCES_STORAGE_KEY);
+    if (!raw) return DEFAULT_PREFERENCES;
+    const parsed = JSON.parse(raw) as Partial<Record<keyof DashboardPreferences, unknown>>;
+    const sortBy = VALID_SORT_BY.has(parsed.sortBy as LibrarySortBy)
+      ? (parsed.sortBy as LibrarySortBy)
+      : DEFAULT_PREFERENCES.sortBy;
+    const groupBy = VALID_GROUP_BY.has(parsed.groupBy as LibraryGroupBy)
+      ? (parsed.groupBy as LibraryGroupBy)
+      : DEFAULT_PREFERENCES.groupBy;
+    const viewMode = VALID_VIEW_MODE.has(parsed.viewMode as LibraryViewMode)
+      ? (parsed.viewMode as LibraryViewMode)
+      : DEFAULT_PREFERENCES.viewMode;
+    return { sortBy, groupBy, viewMode };
+  } catch {
+    return DEFAULT_PREFERENCES;
+  }
+}
+
+export function writeDashboardPreferences(preferences: DashboardPreferences): void {
+  if (typeof window === "undefined") return;
+
+  try {
+    window.localStorage.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify(preferences));
+  } catch {
+    // Ignore storage quota or private-mode errors.
+  }
+}
 
 export function toAbsoluteUrl(rawUrl: string): string | null {
   const trimmed = rawUrl.trim();
@@ -28,6 +87,37 @@ export function formatUpdatedAt(value: string): string {
   }).format(date);
 }
 
+export function formatCompactUpdatedAt(value: string, nowMs: number): string {
+  const date = new Date(value);
+  const timeMs = date.getTime();
+  if (Number.isNaN(timeMs)) return "Recent";
+
+  const diffMs = nowMs - timeMs;
+  if (diffMs >= 0) {
+    const minutes = Math.floor(diffMs / 60_000);
+    if (minutes < 1) return "Just now";
+    if (minutes < 60) return `${minutes}m ago`;
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) return `${hours}h ago`;
+    const days = Math.floor(hours / 24);
+    if (days < 7) return `${days}d ago`;
+  }
+
+  const nowYear = new Date(nowMs).getFullYear();
+  if (date.getFullYear() === nowYear) {
+    return new Intl.DateTimeFormat(undefined, {
+      month: "short",
+      day: "numeric",
+    }).format(date);
+  }
+
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  }).format(date);
+}
+
 export function getPageLocation(rawUrl: string): { host: string; path: string } {
   try {
     const url = new URL(rawUrl);
@@ -38,39 +128,4 @@ export function getPageLocation(rawUrl: string): { host: string; path: string } 
   } catch {
     return { host: "Saved page", path: rawUrl };
   }
-}
-
-export function groupPagesBySite(pages: AnnotationPage[]): PageGroup[] {
-  const map = new Map<string, PageGroup>();
-
-  pages.forEach((page) => {
-    let key = "other";
-    let label = "Other";
-
-    try {
-      const url = new URL(page.url);
-      key = url.origin;
-      label = page.siteTitle || url.hostname.replace(/^www\./, "");
-    } catch {
-      // Keep invalid legacy rows visible rather than dropping them.
-    }
-
-    const existing = map.get(key);
-    if (existing) {
-      existing.pages.push(page);
-      if (!existing.logoSrc && page.siteLogoSrc) existing.logoSrc = page.siteLogoSrc;
-    } else {
-      map.set(key, { key, label, logoSrc: page.siteLogoSrc, pages: [page] });
-    }
-  });
-
-  return Array.from(map.values())
-    .map((group) => ({
-      ...group,
-      pages: [...group.pages].sort((a, b) => (
-        String(b.uploadedAt).localeCompare(String(a.uploadedAt))
-        || normalizeUrl(a.url).localeCompare(normalizeUrl(b.url))
-      )),
-    }))
-    .sort((a, b) => a.label.localeCompare(b.label));
 }

@@ -15,7 +15,7 @@ export {
 } from "./highlight.ts";
 
 export {
-  applyAnnotationHighlights,
+  highlightAnnotations,
   type AnnotationAnchorRepair,
   type AnnotationHighlightFailure,
   type AnnotationHighlightResult,

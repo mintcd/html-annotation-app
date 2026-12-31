@@ -1,4 +1,4 @@
-import { scopedWebpageStorageKey, WebpageStorageKeyError } from "@/src/core/frame/pastedHtml";
+import { scopedWebpageStorageKey, WebpageStorageKeyError } from "@/src/core/frame/pasted-html";
 import { syncSessionFromRequest } from "@/src/server/auth";
 import { findConfirmedWebsite } from "@/src/server/d1";
 import { getEnv } from "@/src/server/env";

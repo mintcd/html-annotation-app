@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
 
-import { transformFetchedFrameHtml, transformStoredFrameHtml } from '../src/core/frame/transformHtml.ts';
+import { transformFetchedFrameHtml, transformStoredFrameHtml } from '../src/core/frame/rewrite-html.ts';
 import { startHrefClickInterceptor } from '../src/plugins/href-click/dom.ts';
 import { resolveHref } from '../src/plugins/href-click/resolve.ts';
 import { toAnnotatorPath } from '../src/core/utils/url.ts';

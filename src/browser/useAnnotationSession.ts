@@ -23,7 +23,7 @@ import { normalizeUrl, toAnnotatorPath } from "../core/utils/url.ts";
 import type { FrameErrorKind } from "../plugins/types.ts";
 import { highlightBoundingRect, removeHighlight as removeHighlightRooted } from "./highlight.ts";
 import {
-  applyAnnotationHighlights,
+  highlightAnnotations,
   type AnnotationAnchorRepair,
   type AnnotationHighlightFailure,
 } from "./highlight.ts";
@@ -537,7 +537,7 @@ export function useAnnotationSession({
         }
       };
 
-      const initialResult = applyAnnotationHighlights(annotations, contentRoot, {
+      const initialResult = highlightAnnotations(annotations, contentRoot, {
         logFailures: false,
         resolveColor,
       });
@@ -583,7 +583,7 @@ export function useAnnotationSession({
           .map((id) => byId.get(id))
           .filter((ann): ann is Annotation => ann !== undefined);
 
-        const result = applyAnnotationHighlights(pendingAnnotations, contentRoot, {
+        const result = highlightAnnotations(pendingAnnotations, contentRoot, {
           logFailures: false,
           resolveColor,
         });

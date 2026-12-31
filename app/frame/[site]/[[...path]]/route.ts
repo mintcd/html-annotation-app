@@ -1,12 +1,12 @@
-// Framed Page Proxy - thin imperative shell over pure core/frame/transformHtml.ts.
+// Framed Page Proxy - thin imperative shell over pure core/frame/rewrite-html.ts.
 
 import { stripFrameCacheScopeFromSearch } from "@/src/core/frame/cacheScope";
-import { scopedWebpageStorageKey } from "@/src/core/frame/pastedHtml";
+import { scopedWebpageStorageKey } from "@/src/core/frame/pasted-html";
 import {
   buildFrameErrorHtml,
   transformFetchedFrameHtml,
   transformStoredFrameHtml,
-} from "@/src/core/frame/transformHtml";
+} from "@/src/core/frame/rewrite-html";
 import { sourcePathnameFromRoute } from "@/src/core/frame/rewrite-urls";
 import { syncSessionFromRequest } from "@/src/server/auth";
 import { findConfirmedSiteCookie, findConfirmedWebsite } from "@/src/server/d1";

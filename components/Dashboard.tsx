@@ -13,8 +13,17 @@ import { dashboardCss } from "./styles/Dashboard.styles";
 import { normalizeUrl, toAnnotatorPath } from "../src/core/utils/url";
 import PageDetail from "./dashboard/PageDetail";
 import PageLibrary from "./dashboard/PageLibrary";
-import type { AnnotationPage, EditingCommentState } from "./dashboard/types";
-import { toAbsoluteUrl } from "./dashboard/utils";
+import type {
+  EditingCommentState,
+  LibraryGroupBy,
+  LibrarySortBy,
+  LibraryViewMode,
+} from "./dashboard/types";
+import {
+  readDashboardPreferences,
+  toAbsoluteUrl,
+  writeDashboardPreferences,
+} from "./dashboard/utils";
 import { useDatabase, useLiveQuery, useSyncStatus } from "../lib/sync";
 import {
   annotationFromRow,
@@ -29,7 +38,8 @@ import {
 import {
   buildPageDeletePlan,
   composeLibraryPages,
-  filterLibraryPages,
+  filterLibraryPagesWithOptions,
+  groupLibraryPages,
   indexPagesByNormalizedUrl,
   type LibraryPageSummary,
   type SiteMetadataEntry,
@@ -264,6 +274,23 @@ function AuthenticatedDashboard() {
   const [selectedUrl, setSelectedUrl] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
+  const [initialPreferences] = useState(() => readDashboardPreferences());
+  const [sortBy, setSortBy] = useState<LibrarySortBy>(initialPreferences.sortBy);
+  const [groupBy, setGroupBy] = useState<LibraryGroupBy>(initialPreferences.groupBy);
+  const [viewMode, setViewMode] = useState<LibraryViewMode>(initialPreferences.viewMode);
+  const [offlineOnly, setOfflineOnly] = useState(false);
+  const [hasNoteOnly, setHasNoteOnly] = useState(false);
+  const [selectedColorIds, setSelectedColorIds] = useState<string[]>([]);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    writeDashboardPreferences({ sortBy, groupBy, viewMode });
+  }, [groupBy, sortBy, viewMode]);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => window.clearInterval(interval);
+  }, []);
 
   const auth = useAuthSession();
   const db = useDatabase();
@@ -411,14 +438,46 @@ function AuthenticatedDashboard() {
     return urls;
   }, [auth.session.userId, offlineFrameIds, pages, websites, websitesByOrigin]);
 
+  const activeColorIds = useMemo(() => {
+    if (selectedColorIds.length === 0) return selectedColorIds;
+    const validIds = new Set(highlightColors.data.map((entry) => entry.id));
+    return selectedColorIds.filter((id) => validIds.has(id));
+  }, [highlightColors.data, selectedColorIds]);
+
   const pagesByUrl = useMemo(
     () => indexPagesByNormalizedUrl(annotationPages),
     [annotationPages],
   );
   const filteredPages = useMemo(
-    () => filterLibraryPages(annotationPages, searchQuery),
-    [annotationPages, searchQuery],
+    () =>
+      filterLibraryPagesWithOptions(annotationPages, {
+        searchQuery,
+        offlineOnly,
+        hasNoteOnly,
+        colorIds: activeColorIds,
+        offlinePageUrls,
+      }),
+    [activeColorIds, annotationPages, hasNoteOnly, offlineOnly, offlinePageUrls, searchQuery],
   );
+  const groupedPages = useMemo(
+    () => groupLibraryPages(filteredPages, groupBy, sortBy, nowMs),
+    [filteredPages, groupBy, nowMs, sortBy],
+  );
+
+  function toggleColorFilter(colorId: string) {
+    setSelectedColorIds((previous) =>
+      previous.includes(colorId)
+        ? previous.filter((id) => id !== colorId)
+        : [...previous, colorId],
+    );
+  }
+
+  function clearFilters() {
+    setSearchQuery("");
+    setOfflineOnly(false);
+    setHasNoteOnly(false);
+    setSelectedColorIds([]);
+  }
 
   const selectedPage = selectedUrl ? pagesByUrl[selectedUrl] ?? null : null;
   const totalAnnotations = annotationPages.reduce(
@@ -729,9 +788,17 @@ function AuthenticatedDashboard() {
         ) : (
           <PageLibrary
             pages={filteredPages}
+            groups={groupedPages}
             totalAnnotations={totalAnnotations}
             totalUrls={totalUrls}
             searchQuery={searchQuery}
+            sortBy={sortBy}
+            groupBy={groupBy}
+            viewMode={viewMode}
+            offlineOnly={offlineOnly}
+            hasNoteOnly={hasNoteOnly}
+            selectedColorIds={activeColorIds}
+            nowMs={nowMs}
             loading={loading}
             enterUrl={enterUrl}
             searchInputRef={searchInputRef}
@@ -748,6 +815,13 @@ function AuthenticatedDashboard() {
             onAnnotateSubmit={handleAnnotateSubmit}
             onEnterUrlChange={setEnterUrl}
             onSearchQueryChange={setSearchQuery}
+            onSortByChange={setSortBy}
+            onGroupByChange={setGroupBy}
+            onViewModeChange={setViewMode}
+            onToggleOfflineOnly={() => setOfflineOnly((value) => !value)}
+            onToggleHasNoteOnly={() => setHasNoteOnly((value) => !value)}
+            onToggleColorFilter={toggleColorFilter}
+            onClearFilters={clearFilters}
             onSignOut={() => void signOut()}
             onSaveHighlightColor={saveHighlightColor}
             onDeleteHighlightColor={deleteHighlightColor}
