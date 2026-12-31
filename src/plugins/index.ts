@@ -71,10 +71,17 @@ export {
   type UpdateTtsServerResult,
 } from "./read-aloud/index.ts";
 
+export {
+  findInPagePlugin,
+  useFindInPage,
+  type FindInPagePluginState,
+} from "./find-in-page/index.ts";
+
 export { cookieCleanupPlugin } from "./cookie-cleanup/index.ts";
 
 import { cookieCleanupPlugin } from "./cookie-cleanup/index.ts";
 import { darkModePlugin } from "./dark-mode/index.ts";
+import { findInPagePlugin } from "./find-in-page/index.ts";
 import { hrefClickPlugin } from "./href-click/index.ts";
 import { offlineModePlugin } from "./offline-mode/index.ts";
 import { pasteHtmlPlugin } from "./paste-html/index.ts";
@@ -87,6 +94,7 @@ export const DEFAULT_FRAME_PLUGINS: readonly FramePlugin<unknown>[] = [
   darkModePlugin,
   readingModePlugin,
   tableOfContentsPlugin,
+  findInPagePlugin,
   offlineModePlugin,
   readAloudPlugin,
   hrefClickPlugin,

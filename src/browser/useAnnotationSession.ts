@@ -97,6 +97,7 @@ const MEANINGFUL_MUTATION_ATTRIBUTES = new Set(MATCH_MUTATION_ATTRIBUTES);
 const ANNOTATOR_OWNED_SELECTOR = [
   "#annotation-highlight-styles",
   "#annotation-read-aloud-styles",
+  "#annotation-find-in-page-styles",
   "span.highlighted-text[data-highlight-id]",
 ].join(",");
 const NON_CONTENT_SELECTOR = "script, style, noscript, template";

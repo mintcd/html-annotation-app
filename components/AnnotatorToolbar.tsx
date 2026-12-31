@@ -8,6 +8,7 @@ import { useDarkMode } from "../src/plugins";
 import AnnotationList from "./AnnotationList";
 import { DarkModeToggle } from "./DarkModeToggle";
 import Dropdown from "./Dropdown";
+import { FindInPageToggle } from "./FindInPageToggle";
 import { OfflineModeToggle } from "./OfflineModeToggle";
 import PageNoteEditor from "./PageNoteEditor";
 import { PasteHtmlButton } from "./PasteHtmlButton";
@@ -543,6 +544,7 @@ export function AnnotatorToolbar() {
                 <div className={styles.menuDivider} role="separator" />
 
                 <TableOfContentsToggle variant="menu-item" />
+                <FindInPageToggle variant="menu-item" onToggle={closePanel} />
                 <ReadAloudToggle variant="menu-item" onToggle={closePanel} />
                 <OfflineModeToggle variant="menu-item" />
                 <DarkModeToggle variant="menu-item" />

@@ -2,8 +2,10 @@ export { CiBoxList as BoxList } from "react-icons/ci";
 export {
   LuArrowUpDown as Sort,
   LuBookOpen as ReadingMode,
+  LuCaseSensitive as MatchCase,
   LuChevronDown as ChevronDown,
   LuChevronRight as ChevronRight,
+  LuChevronUp as ChevronUp,
   LuCircleCheck as OfflineSaved,
   LuCloudDownload as OfflineDownload,
   LuEye as Eye,
@@ -19,12 +21,14 @@ export {
   LuPause as Pause,
   LuPlay as Play,
   LuRefreshCw as Refresh,
+  LuSearch as Search,
   LuServer as Server,
   LuSkipBack as SkipBack,
   LuSkipForward as SkipForward,
   LuSlidersHorizontal as Sliders,
   LuSun as LightMode,
   LuVolume2 as ReadAloud,
+  LuWholeWord as WholeWord,
   LuX as Times,
 } from "react-icons/lu";
 export {

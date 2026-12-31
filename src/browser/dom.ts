@@ -650,7 +650,7 @@ export function createTextIndex(root: HTMLElement): TextIndex {
   };
 }
 
-function buildRangeFromIndexedCharacters(
+export function buildRangeFromIndexedCharacters(
   ownerDocument: Document,
   characters: IndexedCharacter[],
   start: number,
