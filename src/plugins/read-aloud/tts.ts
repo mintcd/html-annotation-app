@@ -7,8 +7,13 @@ export const DEFAULT_SENTENCE_PAUSE_MS = 150;
 export const DEFAULT_PARAGRAPH_PAUSE_MS = 450;
 export const MIN_TTS_PAUSE_MS = 0;
 export const MAX_TTS_PAUSE_MS = 5000;
-export const MAX_TTS_INPUT_CHARS = 2000;
+export const MAX_TTS_INPUT_CHARS = 4096;
 export const MAX_SENTENCE_CHARS = 420;
+export const TTS_PREFETCH_MAX_SENTENCES = 5;
+export const TTS_PREFETCH_MIN_SENTENCES = 2;
+export const TTS_PREFETCH_MAX_CHARS = 1200;
+export const TTS_HISTORY_CACHE_SENTENCES = 5;
+export const TTS_MAX_AUDIO_CACHE_ENTRIES = 12;
 
 export const TTS_SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 
@@ -518,6 +523,106 @@ export function computeTransitionPauseMs(
   return nextParagraphIndex !== currentParagraphIndex
     ? clampTtsPauseMs(paragraphPauseMs, DEFAULT_PARAGRAPH_PAUSE_MS)
     : clampTtsPauseMs(sentencePauseMs, DEFAULT_SENTENCE_PAUSE_MS);
+}
+
+export type TtsPrefetchPlanOptions = {
+  readonly maxSentences?: number;
+  readonly minSentences?: number;
+  readonly maxChars?: number;
+};
+
+/**
+ * Plan the ordered lookahead sentence indices to synthesize sequentially after
+ * `currentIndex`. Always buffers at least `minSentences` upcoming sentences (if
+ * available) and continues up to `maxSentences` while cumulative upcoming text
+ * stays within `maxChars`.
+ */
+export function planTtsPrefetchIndices(
+  sentences: readonly { readonly text: string }[],
+  currentIndex: number,
+  options: TtsPrefetchPlanOptions = {},
+): number[] {
+  if (sentences.length === 0 || currentIndex < 0 || currentIndex >= sentences.length - 1) {
+    return [];
+  }
+
+  const maxSentences = Math.max(0, Math.floor(options.maxSentences ?? TTS_PREFETCH_MAX_SENTENCES));
+  const minSentences = Math.min(
+    maxSentences,
+    Math.max(0, Math.floor(options.minSentences ?? TTS_PREFETCH_MIN_SENTENCES)),
+  );
+  const maxChars = Math.max(0, Math.floor(options.maxChars ?? TTS_PREFETCH_MAX_CHARS));
+  if (maxSentences === 0) return [];
+
+  const indices: number[] = [];
+  let totalChars = 0;
+
+  for (
+    let idx = currentIndex + 1;
+    idx < sentences.length && indices.length < maxSentences;
+    idx++
+  ) {
+    const len = sentences[idx].text.length;
+    if (indices.length >= minSentences && totalChars + len > maxChars) {
+      break;
+    }
+    indices.push(idx);
+    totalChars += len;
+  }
+
+  return indices;
+}
+
+/**
+ * Compute all sentence indices whose synthesized audio should be protected from
+ * LRU eviction: recent skip-back history `[current - historyCount .. current]`
+ * plus the planned upcoming lookahead indices.
+ */
+export function computeProtectedCacheIndices(
+  sentenceCount: number,
+  currentIndex: number,
+  lookaheadIndices: readonly number[],
+  historyCount = TTS_HISTORY_CACHE_SENTENCES,
+): number[] {
+  if (sentenceCount <= 0) return [];
+
+  const clampedCurrent = Math.min(Math.max(0, currentIndex), sentenceCount - 1);
+  const startHistory = Math.max(0, clampedCurrent - Math.max(0, Math.floor(historyCount)));
+  const protectedSet = new Set<number>();
+
+  for (let idx = startHistory; idx <= clampedCurrent; idx++) {
+    protectedSet.add(idx);
+  }
+  for (const idx of lookaheadIndices) {
+    if (idx >= 0 && idx < sentenceCount) {
+      protectedSet.add(idx);
+    }
+  }
+
+  return Array.from(protectedSet).sort((a, b) => a - b);
+}
+
+/**
+ * Choose oldest LRU cache keys to evict so the cache stays within `maxEntries`
+ * without ever dropping keys in `protectedKeys`.
+ */
+export function selectAudioCacheEvictionKeys(
+  lruKeysOldestFirst: readonly string[],
+  maxEntries: number,
+  protectedKeys: ReadonlySet<string>,
+): string[] {
+  const limit = Math.max(0, Math.floor(maxEntries));
+  let remaining = lruKeysOldestFirst.length;
+  if (remaining <= limit) return [];
+
+  const toEvict: string[] = [];
+  for (const key of lruKeysOldestFirst) {
+    if (remaining <= limit) break;
+    if (protectedKeys.has(key)) continue;
+    toEvict.push(key);
+    remaining -= 1;
+  }
+  return toEvict;
 }
 
 export function parseServerConfig(raw: unknown): {

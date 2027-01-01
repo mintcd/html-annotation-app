@@ -13,14 +13,18 @@ import {
 import {
   buildTtsEndpointUrl,
   clampTtsPauseMs,
+  computeProtectedCacheIndices,
   computeTransitionPauseMs,
   formatTtsVoiceLabel,
   formatTtsVoiceName,
   isLocalTtsBaseUrl,
   normalizeCustomTtsBaseUrl,
   normalizeTtsVoices,
+  planTtsPrefetchIndices,
   resolveVoiceSelection,
+  selectAudioCacheEvictionKeys,
   splitTextIntoSentences,
+  TTS_MAX_AUDIO_CACHE_ENTRIES,
   validateTtsSpeechRequest,
 } from "../src/plugins/read-aloud/tts.ts";
 import { resolveTtsServerTarget, TtsConfigError } from "../src/server/tts.ts";
@@ -299,4 +303,52 @@ test("extractDocumentSentences preserves block boundaries, keeps inline spans, a
   assert.equal(sentences[1].anchorElement?.hasAttribute(READ_ALOUD_FALLBACK_ATTR), false);
   customHighlighter.dispose();
   assert.equal(registered.has(READ_ALOUD_HIGHLIGHT_NAME), false);
+});
+
+test("plans sequential TTS lookahead queue with count/char caps and protects skip-back history from eviction", () => {
+  const shortSentences = Array.from({ length: 10 }, (_, i) => ({
+    text: `Sentence ${i}.`,
+  }));
+
+  // Buffers up to 5 upcoming short sentences in strict playback order.
+  assert.deepEqual(planTtsPrefetchIndices(shortSentences, 1), [2, 3, 4, 5, 6]);
+  // Truncates cleanly near the end of the document.
+  assert.deepEqual(planTtsPrefetchIndices(shortSentences, 7), [8, 9]);
+  assert.deepEqual(planTtsPrefetchIndices(shortSentences, 9), []);
+
+  // Short sentence followed by long sentence still buffers upcoming runway.
+  const mixed = [
+    { text: "Yes." },
+    { text: "A".repeat(420) },
+    { text: "B".repeat(380) },
+    { text: "C".repeat(350) },
+    { text: "D".repeat(300) },
+    { text: "E".repeat(100) },
+  ];
+  // 420 + 380 + 350 = 1150 <= 1200 (3 sentences), adding 300 -> 1450 > 1200 stops.
+  assert.deepEqual(planTtsPrefetchIndices(mixed, 0), [1, 2, 3]);
+
+  // Very long sentences still guarantee at least 2 upcoming sentences (minSentences = 2).
+  const veryLong = Array.from({ length: 6 }, () => ({ text: "L".repeat(700) }));
+  assert.deepEqual(planTtsPrefetchIndices(veryLong, 0), [1, 2]);
+
+  // Protected window keeps last 5 previous sentences + current + lookahead.
+  const lookahead = planTtsPrefetchIndices(shortSentences, 6); // [7, 8, 9]
+  assert.deepEqual(
+    computeProtectedCacheIndices(shortSentences.length, 6, lookahead),
+    [1, 2, 3, 4, 5, 6, 7, 8, 9],
+  );
+  assert.deepEqual(
+    computeProtectedCacheIndices(shortSentences.length, 1, [2, 3, 4, 5, 6]),
+    [0, 1, 2, 3, 4, 5, 6],
+  );
+
+  // LRU eviction skips protected keys (active/history/lookahead) and drops oldest unprotected keys.
+  assert.equal(TTS_MAX_AUDIO_CACHE_ENTRIES, 12);
+  const lruKeys = Array.from({ length: 15 }, (_, i) => `k${i}`);
+  const protectedKeys = new Set(["k0", "k1", "k6", "k7", "k8", "k9", "k10", "k11", "k12", "k13", "k14"]);
+  assert.deepEqual(
+    selectAudioCacheEvictionKeys(lruKeys, 12, protectedKeys),
+    ["k2", "k3", "k4"],
+  );
 });

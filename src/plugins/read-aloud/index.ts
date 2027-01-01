@@ -16,6 +16,7 @@ import {
   buildTtsEndpointUrl,
   clampTtsPauseMs,
   clampTtsSpeed,
+  computeProtectedCacheIndices,
   computeTransitionPauseMs,
   DEFAULT_PARAGRAPH_PAUSE_MS,
   DEFAULT_SENTENCE_PAUSE_MS,
@@ -25,7 +26,10 @@ import {
   isLocalTtsBaseUrl,
   normalizeCustomTtsBaseUrl,
   normalizeTtsVoices,
+  planTtsPrefetchIndices,
   resolveVoiceSelection,
+  selectAudioCacheEvictionKeys,
+  TTS_MAX_AUDIO_CACHE_ENTRIES,
   type TtsServerConfig,
   type TtsVoice,
 } from "./tts.ts";
@@ -37,7 +41,6 @@ const MODEL_STORAGE_KEY = "anno.readAloud.model";
 const SPEED_STORAGE_KEY = "anno.readAloud.speed";
 const SENTENCE_PAUSE_STORAGE_KEY = "anno.readAloud.sentencePauseMs";
 const PARAGRAPH_PAUSE_STORAGE_KEY = "anno.readAloud.paragraphPauseMs";
-const MAX_AUDIO_CACHE_ENTRIES = 6;
 const INTERACTIVE_DOUBLE_CLICK_SELECTOR =
   "input, textarea, select, button, [contenteditable='true'], [contenteditable='']";
 
@@ -236,10 +239,12 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const pauseTimerRef = useRef<number | null>(null);
   const playRunIdRef = useRef(0);
+  const prefetchRunIdRef = useRef(0);
   const loadedAudioKeyRef = useRef<string | null>(null);
+  const activePlayingKeyRef = useRef<string | null>(null);
   const activePlayingUrlRef = useRef<string | null>(null);
   const audioCacheRef = useRef<Map<string, CachedAudioEntry>>(new Map());
-  const inFlightControllersRef = useRef<Set<AbortController>>(new Set());
+  const inFlightControllersRef = useRef<Map<string, AbortController>>(new Map());
 
   sentencesRef.current = sentences;
   currentIndexRef.current = currentIndex;
@@ -260,12 +265,21 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
     }
   }, []);
 
-  const abortInFlightFetches = useCallback(() => {
-    for (const controller of inFlightControllersRef.current) {
+  const abortInFlightFetches = useCallback((keepKeys?: ReadonlySet<string>) => {
+    for (const [key, controller] of Array.from(inFlightControllersRef.current.entries())) {
+      if (keepKeys?.has(key)) continue;
+      inFlightControllersRef.current.delete(key);
       controller.abort();
     }
-    inFlightControllersRef.current.clear();
   }, []);
+
+  const stopPrefetchQueue = useCallback(
+    (keepKeys?: ReadonlySet<string>) => {
+      prefetchRunIdRef.current += 1;
+      abortInFlightFetches(keepKeys);
+    },
+    [abortInFlightFetches],
+  );
 
   const clearAudioCache = useCallback(() => {
     for (const entry of audioCacheRef.current.values()) {
@@ -278,6 +292,7 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
       }
     }
     audioCacheRef.current.clear();
+    activePlayingKeyRef.current = null;
     activePlayingUrlRef.current = null;
     loadedAudioKeyRef.current = null;
   }, []);
@@ -305,31 +320,87 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
       // Ignore media cleanup errors.
     }
     loadedAudioKeyRef.current = null;
+    activePlayingKeyRef.current = null;
     activePlayingUrlRef.current = null;
   }, []);
 
-  const evictOldAudioCacheEntries = useCallback(() => {
-    const cache = audioCacheRef.current;
-    while (cache.size > MAX_AUDIO_CACHE_ENTRIES) {
-      let evictedKey: string | null = null;
-      for (const [key, entry] of cache.entries()) {
-        if (entry.url && entry.url === activePlayingUrlRef.current) {
-          continue;
+  const collectProtectedCacheKeys = useCallback(
+    (
+      centerIndex: number,
+      baseUrl: string,
+      selectedModel: string,
+      selectedVoiceId: string,
+      selectedSpeed: number,
+    ): Set<string> => {
+      const protectedKeys = new Set<string>();
+      if (activePlayingKeyRef.current) {
+        protectedKeys.add(activePlayingKeyRef.current);
+      }
+      for (const key of inFlightControllersRef.current.keys()) {
+        protectedKeys.add(key);
+      }
+
+      const list = sentencesRef.current;
+      if (list.length > 0 && baseUrl) {
+        const lookahead = planTtsPrefetchIndices(list, centerIndex);
+        const protectedIndices = computeProtectedCacheIndices(
+          list.length,
+          centerIndex,
+          lookahead,
+        );
+        for (const idx of protectedIndices) {
+          const item = list[idx];
+          if (!item) continue;
+          protectedKeys.add(
+            speechCacheKey(baseUrl, selectedModel, selectedVoiceId, selectedSpeed, item.text),
+          );
         }
-        evictedKey = key;
-        if (entry.url) {
+      }
+
+      return protectedKeys;
+    },
+    [],
+  );
+
+  const evictOldAudioCacheEntries = useCallback(
+    (protectedKeys?: ReadonlySet<string>) => {
+      const cache = audioCacheRef.current;
+      if (cache.size <= TTS_MAX_AUDIO_CACHE_ENTRIES) return;
+
+      const combinedProtected = new Set<string>(protectedKeys);
+      if (activePlayingKeyRef.current) {
+        combinedProtected.add(activePlayingKeyRef.current);
+      }
+      for (const key of inFlightControllersRef.current.keys()) {
+        combinedProtected.add(key);
+      }
+      if (activePlayingUrlRef.current) {
+        for (const [key, entry] of cache.entries()) {
+          if (entry.url && entry.url === activePlayingUrlRef.current) {
+            combinedProtected.add(key);
+          }
+        }
+      }
+
+      const keysToEvict = selectAudioCacheEvictionKeys(
+        Array.from(cache.keys()),
+        TTS_MAX_AUDIO_CACHE_ENTRIES,
+        combinedProtected,
+      );
+      for (const key of keysToEvict) {
+        const entry = cache.get(key);
+        if (entry?.url) {
           try {
             URL.revokeObjectURL(entry.url);
           } catch {
             // Ignore revoke failures.
           }
         }
-        break;
+        cache.delete(key);
       }
-      if (!evictedKey) break;
-      cache.delete(evictedKey);
-    }
-  }, []);
+    },
+    [],
+  );
 
   const fetchSentenceAudioUrl = useCallback(
     (
@@ -363,7 +434,7 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
       }
 
       const controller = new AbortController();
-      inFlightControllersRef.current.add(controller);
+      inFlightControllersRef.current.set(key, controller);
 
       const entry: CachedAudioEntry = { promise: Promise.resolve("") };
       entry.promise = (async () => {
@@ -423,21 +494,89 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
 
           const objectUrl = URL.createObjectURL(blob);
           entry.url = objectUrl;
-          evictOldAudioCacheEntries();
+          evictOldAudioCacheEntries(
+            collectProtectedCacheKeys(
+              currentIndexRef.current,
+              baseUrl,
+              selectedModel,
+              selectedVoiceId,
+              selectedSpeed,
+            ),
+          );
           return objectUrl;
         } catch (fetchError) {
-          audioCacheRef.current.delete(key);
+          if (audioCacheRef.current.get(key) === entry) {
+            audioCacheRef.current.delete(key);
+          }
           throw fetchError;
         } finally {
-          inFlightControllersRef.current.delete(controller);
+          if (inFlightControllersRef.current.get(key) === controller) {
+            inFlightControllersRef.current.delete(key);
+          }
         }
       })();
 
       audioCacheRef.current.set(key, entry);
-      evictOldAudioCacheEntries();
+      evictOldAudioCacheEntries(
+        collectProtectedCacheKeys(
+          currentIndexRef.current,
+          baseUrl,
+          selectedModel,
+          selectedVoiceId,
+          selectedSpeed,
+        ),
+      );
       return entry.promise;
     },
-    [evictOldAudioCacheEntries],
+    [collectProtectedCacheKeys, evictOldAudioCacheEntries],
+  );
+
+  const startPrefetchQueue = useCallback(
+    (
+      fromIndex: number,
+      selectedVoiceId: string,
+      selectedModel: string,
+      selectedSpeed: number,
+      serverOverride?: TtsServerConfig,
+    ) => {
+      const prefetchRunId = ++prefetchRunIdRef.current;
+      const plannedIndices = planTtsPrefetchIndices(sentencesRef.current, fromIndex);
+      if (plannedIndices.length === 0) return;
+
+      void (async () => {
+        // Fetch upcoming sentences sequentially (FIFO, concurrency 1) so the
+        // immediate next sentence gets full TTS server throughput without
+        // head-of-line contention or upstream rate-limit bursts.
+        for (const targetIndex of plannedIndices) {
+          if (prefetchRunIdRef.current !== prefetchRunId) return;
+          if (
+            statusRef.current !== "playing"
+            && statusRef.current !== "loading"
+            && pauseTimerRef.current === null
+          ) {
+            return;
+          }
+
+          const targetSentence = sentencesRef.current[targetIndex];
+          if (!targetSentence) return;
+
+          try {
+            await fetchSentenceAudioUrl(
+              targetSentence.text,
+              selectedVoiceId,
+              selectedModel,
+              selectedSpeed,
+              serverOverride,
+            );
+          } catch {
+            // Stop prefetching on abort or transient failure; live playback
+            // will retry and surface errors if it reaches this sentence.
+            return;
+          }
+        }
+      })();
+    },
+    [fetchSentenceAudioUrl],
   );
 
   const loadVoices = useCallback(
@@ -644,7 +783,29 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
       const activeVoiceId = (overrideSettings?.voiceId ?? voiceIdRef.current).trim() || DEFAULT_TTS_VOICE_ID;
       const activeModel = (overrideSettings?.model ?? modelRef.current).trim() || DEFAULT_TTS_MODEL;
       const activeSpeed = overrideSettings?.speed ?? speedRef.current;
+      const normalizedServer = normalizeCustomTtsBaseUrl(activeServerUrl);
+      const normalizedBaseUrl = normalizedServer.ok ? normalizedServer.value : activeServerUrl;
       const runId = ++playRunIdRef.current;
+
+      const key = speechCacheKey(
+        normalizedBaseUrl,
+        activeModel,
+        activeVoiceId,
+        activeSpeed,
+        sentence.text,
+      );
+
+      // Cancel stale prefetches outside the new playback window while keeping
+      // any matching in-flight request (e.g., skipping onto an already-fetching next sentence).
+      const activeWindowKeys = new Set<string>([key]);
+      for (const upcomingIdx of planTtsPrefetchIndices(list, clampedIndex)) {
+        const upcoming = list[upcomingIdx];
+        if (!upcoming) continue;
+        activeWindowKeys.add(
+          speechCacheKey(normalizedBaseUrl, activeModel, activeVoiceId, activeSpeed, upcoming.text),
+        );
+      }
+      stopPrefetchQueue(activeWindowKeys);
 
       stopAudioElement();
       setError(null);
@@ -654,14 +815,6 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
       statusRef.current = "loading";
 
       highlighterRef.current?.highlight(sentence, { scroll: true });
-
-      const key = speechCacheKey(
-        activeServerUrl,
-        activeModel,
-        activeVoiceId,
-        activeSpeed,
-        sentence.text,
-      );
 
       void (async () => {
         try {
@@ -677,6 +830,7 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
 
           audio.src = objectUrl;
           loadedAudioKeyRef.current = key;
+          activePlayingKeyRef.current = key;
           activePlayingUrlRef.current = objectUrl;
 
           audio.onended = () => {
@@ -705,6 +859,7 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
               }
             } else {
               loadedAudioKeyRef.current = null;
+              activePlayingKeyRef.current = null;
               activePlayingUrlRef.current = null;
               setStatus("idle");
               statusRef.current = "idle";
@@ -716,6 +871,7 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
             if (playRunIdRef.current !== runId) return;
             clearPauseTimer();
             loadedAudioKeyRef.current = null;
+            activePlayingKeyRef.current = null;
             activePlayingUrlRef.current = null;
             setStatus("error");
             statusRef.current = "error";
@@ -731,25 +887,21 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
           setStatus("playing");
           statusRef.current = "playing";
 
-          // Prefetch the next sentence in the background for gapless transitions.
-          const nextSentence = sentencesRef.current[clampedIndex + 1];
-          if (nextSentence) {
-            void fetchSentenceAudioUrl(
-              nextSentence.text,
-              activeVoiceId,
-              activeModel,
-              activeSpeed,
-              overrideSettings?.server,
-            ).catch(() => {
-              // Ignore speculative prefetch failures; the live play step will surface errors if needed.
-            });
-          }
+          // Sequentially prefetch up to 5 upcoming sentences (bounded by char budget).
+          startPrefetchQueue(
+            clampedIndex,
+            activeVoiceId,
+            activeModel,
+            activeSpeed,
+            overrideSettings?.server,
+          );
         } catch (playError) {
           if (playRunIdRef.current !== runId) return;
           if (playError instanceof Error && playError.name === "AbortError") return;
 
           clearPauseTimer();
           loadedAudioKeyRef.current = null;
+          activePlayingKeyRef.current = null;
           activePlayingUrlRef.current = null;
           setStatus("error");
           statusRef.current = "error";
@@ -770,28 +922,35 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
       ensureAudioElement,
       fetchSentenceAudioUrl,
       refreshDocumentSentences,
+      startPrefetchQueue,
       stopAudioElement,
+      stopPrefetchQueue,
     ],
   );
 
   const stop = useCallback(() => {
     playRunIdRef.current += 1;
     clearPauseTimer();
-    abortInFlightFetches();
+    stopPrefetchQueue();
     stopAudioElement();
     setStatus("idle");
     statusRef.current = "idle";
     setError(null);
     highlighterRef.current?.clear();
-  }, [abortInFlightFetches, clearPauseTimer, stopAudioElement]);
+  }, [clearPauseTimer, stopAudioElement, stopPrefetchQueue]);
 
   const pause = useCallback(() => {
+    // Stop scheduling or continuing speculative prefetches while paused while
+    // retaining all already-cached blobs (both upcoming and skip-back history).
+    stopPrefetchQueue();
+
     // If pausing during the silent gap between sentences/paragraphs, advance to
     // the upcoming sentence and pause cleanly before it starts.
     if (pauseTimerRef.current !== null) {
       clearPauseTimer();
       playRunIdRef.current += 1;
       loadedAudioKeyRef.current = null;
+      activePlayingKeyRef.current = null;
       const list = sentencesRef.current;
       const nextIndex = Math.min(Math.max(0, list.length - 1), currentIndexRef.current + 1);
       setCurrentIndex(nextIndex);
@@ -814,12 +973,12 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
 
     if (statusRef.current === "loading") {
       playRunIdRef.current += 1;
-      abortInFlightFetches();
       loadedAudioKeyRef.current = null;
+      activePlayingKeyRef.current = null;
       setStatus("paused");
       statusRef.current = "paused";
     }
-  }, [abortInFlightFetches, clearPauseTimer]);
+  }, [clearPauseTimer, stopPrefetchQueue]);
 
   const play = useCallback(
     (startIndex?: number) => {
@@ -851,12 +1010,19 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
       const idx = currentIndexRef.current;
       const sentence = list[idx];
       const audio = audioRef.current;
+      const normalizedServer = normalizeCustomTtsBaseUrl(serverUrlRef.current);
+      const normalizedBaseUrl = normalizedServer.ok
+        ? normalizedServer.value
+        : serverUrlRef.current.trim();
+      const activeVoiceId = voiceIdRef.current.trim() || DEFAULT_TTS_VOICE_ID;
+      const activeModel = modelRef.current.trim() || DEFAULT_TTS_MODEL;
+      const activeSpeed = speedRef.current;
       const expectedKey = sentence
         ? speechCacheKey(
-            serverUrlRef.current,
-            modelRef.current,
-            voiceIdRef.current,
-            speedRef.current,
+            normalizedBaseUrl,
+            activeModel,
+            activeVoiceId,
+            activeSpeed,
             sentence.text,
           )
         : null;
@@ -874,6 +1040,7 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
           () => {
             setStatus("playing");
             statusRef.current = "playing";
+            startPrefetchQueue(idx, activeVoiceId, activeModel, activeSpeed);
           },
           () => {
             playAtIndex(idx);
@@ -884,7 +1051,7 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
 
       playAtIndex(idx);
     },
-    [host.document, host.root, playAtIndex, refreshDocumentSentences],
+    [host.document, host.root, playAtIndex, refreshDocumentSentences, startPrefetchQueue],
   );
 
   const togglePlayPause = useCallback(() => {
@@ -1114,7 +1281,7 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
 
     playRunIdRef.current += 1;
     clearPauseTimer();
-    abortInFlightFetches();
+    stopPrefetchQueue();
     stopAudioElement();
     clearAudioCache();
     setStatus("idle");
@@ -1135,7 +1302,7 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
     return () => {
       playRunIdRef.current += 1;
       clearPauseTimer();
-      abortInFlightFetches();
+      stopPrefetchQueue();
       stopAudioElement();
       clearAudioCache();
       if (highlighterRef.current === highlighter) {
@@ -1144,12 +1311,12 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
       highlighter.dispose();
     };
   }, [
-    abortInFlightFetches,
     clearAudioCache,
     clearPauseTimer,
     host.document,
     host.root,
     stopAudioElement,
+    stopPrefetchQueue,
   ]);
 
   // If the Read Aloud bar is already open when a new frame document loads, re-extract sentences.
@@ -1337,6 +1504,7 @@ export {
   buildTtsEndpointUrl,
   clampTtsPauseMs,
   clampTtsSpeed,
+  computeProtectedCacheIndices,
   computeTransitionPauseMs,
   DEFAULT_PARAGRAPH_PAUSE_MS,
   DEFAULT_SENTENCE_PAUSE_MS,
@@ -1355,12 +1523,20 @@ export {
   normalizeCustomTtsBaseUrl,
   normalizeTtsVoices,
   parseServerConfig,
+  planTtsPrefetchIndices,
   resolveVoiceSelection,
+  selectAudioCacheEvictionKeys,
   splitTextIntoSentences,
+  TTS_HISTORY_CACHE_SENTENCES,
+  TTS_MAX_AUDIO_CACHE_ENTRIES,
+  TTS_PREFETCH_MAX_CHARS,
+  TTS_PREFETCH_MAX_SENTENCES,
+  TTS_PREFETCH_MIN_SENTENCES,
   TTS_SPEED_OPTIONS,
   validateTtsSpeechRequest,
   type TextSentenceSpan,
   type TtsBaseUrlResult,
+  type TtsPrefetchPlanOptions,
   type TtsServerConfig,
   type TtsSpeechValidationResult,
   type TtsVoice,
