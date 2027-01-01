@@ -1,9 +1,10 @@
 "use client";
 
-import { useRef, useState, useEffect, useCallback } from "react";
-import { Highlighter } from "./icons";
-import { Button } from "./design-system/button";
-import useMenuStyles from "./styles/MenuOnRange.styles";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import ColorPicker from "./ColorPicker";
+import { Comment, Highlighter } from "./icons";
+import { IconButton } from "./design-system/icon-button";
+import useMenuOnRangeStyles from "./styles/MenuOnRange.styles";
 import {
   useAnnotationActions,
   useFrameSession,
@@ -22,31 +23,166 @@ import {
   highlightRange,
 } from "@/src/browser";
 
+type CreateHighlightOptions = {
+  readonly colorId?: string;
+  readonly openComment?: boolean;
+};
+
 export default function SelectionToolbar() {
-  const { currentHighlightColor } = useHighlightPalette();
+  const {
+    highlightColors,
+    currentHighlightColor,
+    currentHighlightColorId,
+    setCurrentHighlightColor,
+  } = useHighlightPalette();
   const { session } = useFrameSession();
-  const menuRef = useRef<HTMLButtonElement>(null);
-  const { range, createHighlight } = useAnnotationSelection(menuRef);
-  const styles = useMenuStyles(menuRef, range, session.frame);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const colorButtonRef = useRef<HTMLButtonElement>(null);
+  const [colorPickerForRange, setColorPickerForRange] = useState<Range | null>(null);
+  const [colorPickerAnchor, setColorPickerAnchor] = useState<DOMRect | null>(null);
+  const [toolbarFocusIndex, setToolbarFocusIndex] = useState(0);
+  const colorPickerOpenRef = useRef(false);
+
+  const { range, createHighlight, dismissSelection } = useAnnotationSelection(
+    menuRef,
+    colorPickerOpenRef,
+  );
+  const styles = useMenuOnRangeStyles(menuRef, range, session.frame, session.root);
+  const isColorPickerOpen = Boolean(range && colorPickerForRange === range);
+
+  useEffect(() => {
+    colorPickerOpenRef.current = isColorPickerOpen;
+  }, [isColorPickerOpen]);
+
+  const closeColorPicker = useCallback(() => {
+    setColorPickerForRange(null);
+    colorButtonRef.current?.focus();
+  }, []);
+
+  const handleOpenColorPicker = (event: React.MouseEvent<HTMLButtonElement>) => {
+    if (!range || highlightColors.length === 0) return;
+    setColorPickerAnchor(event.currentTarget.getBoundingClientRect());
+    setColorPickerForRange((previous) => (previous === range ? null : range));
+  };
+
+  const handleColorSelect = (colorId: string) => {
+    setCurrentHighlightColor(colorId);
+    setColorPickerForRange(null);
+    createHighlight({ colorId });
+  };
+
+  const handleToolbarKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const buttons = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"),
+    );
+    const currentIndex = buttons.indexOf(document.activeElement as HTMLButtonElement);
+
+    if (event.key === "Escape") {
+      event.preventDefault();
+      if (isColorPickerOpen) {
+        closeColorPicker();
+      } else {
+        dismissSelection();
+      }
+      return;
+    }
+
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % buttons.length;
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      nextIndex = currentIndex < 0
+        ? buttons.length - 1
+        : (currentIndex - 1 + buttons.length) % buttons.length;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = buttons.length - 1;
+    }
+
+    if (nextIndex !== null && buttons[nextIndex]) {
+      event.preventDefault();
+      setToolbarFocusIndex(nextIndex);
+      buttons[nextIndex].focus();
+    }
+  };
+
+  if (!range || !styles.visible) return null;
 
   return (
-    range &&
-    <Button
-      variant="primary"
-      size="small"
-      onClick={createHighlight}
-      ref={menuRef}
-      onMouseDown={(e) => e.preventDefault()}
-      style={styles.menuContainer}
-      aria-label="Highlight selected text"
-      leadingIcon={(
-        <span style={styles.colorPreview(currentHighlightColor)} aria-hidden="true">
-          <Highlighter size={15} color="currentColor" />
-        </span>
+    <>
+      <div
+        ref={menuRef}
+        role="toolbar"
+        aria-label="Selection actions"
+        onKeyDown={handleToolbarKeyDown}
+        style={styles.menuContainer}
+      >
+        <IconButton
+          label="Highlight selected text"
+          size={styles.controlSize}
+          tone="neutral"
+          tabIndex={toolbarFocusIndex === 0 ? 0 : -1}
+          onFocus={() => setToolbarFocusIndex(0)}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            setColorPickerForRange(null);
+            createHighlight();
+          }}
+          title="Highlight selected text"
+        >
+          <span style={styles.highlightIcon(currentHighlightColor)}>
+            <Highlighter size={18} aria-hidden="true" />
+          </span>
+        </IconButton>
+
+        <IconButton
+          ref={colorButtonRef}
+          label="Choose highlight color"
+          size={styles.controlSize}
+          tone="neutral"
+          disabled={highlightColors.length === 0}
+          aria-expanded={isColorPickerOpen}
+          tabIndex={toolbarFocusIndex === 1 ? 0 : -1}
+          onFocus={() => setToolbarFocusIndex(1)}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={handleOpenColorPicker}
+          title="Choose highlight color"
+        >
+          <span style={styles.colorSwatch(currentHighlightColor)} aria-hidden="true" />
+        </IconButton>
+
+        <span style={styles.separator} aria-hidden="true" />
+
+        <IconButton
+          label="Highlight and add comment"
+          size={styles.controlSize}
+          tone="neutral"
+          tabIndex={toolbarFocusIndex === 2 ? 0 : -1}
+          onFocus={() => setToolbarFocusIndex(2)}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            setColorPickerForRange(null);
+            createHighlight({ openComment: true });
+          }}
+          title="Highlight and add comment"
+        >
+          <span style={styles.iconWrap}>
+            <Comment size={18} aria-hidden="true" />
+          </span>
+        </IconButton>
+      </div>
+
+      {isColorPickerOpen && (
+        <ColorPicker
+          colors={highlightColors}
+          currentColor={currentHighlightColorId}
+          onColorSelect={handleColorSelect}
+          onClose={closeColorPicker}
+          anchorRect={colorPickerAnchor}
+        />
       )}
-    >
-      Highlight
-    </Button>
+    </>
   );
 }
 
@@ -54,7 +190,10 @@ function rangeInsideRoot(range: Range, root: HTMLElement): boolean {
   return root.contains(range.startContainer) && root.contains(range.endContainer);
 }
 
-export function useAnnotationSelection(menuRef: React.RefObject<HTMLElement | null>) {
+export function useAnnotationSelection(
+  menuRef: React.RefObject<HTMLElement | null>,
+  suspendSelectionClearRef?: React.RefObject<boolean>,
+) {
   const [range, setRange] = useState<Range | null>(null);
   const { isMobile } = useMobile();
   const { session } = useFrameSession();
@@ -71,17 +210,18 @@ export function useAnnotationSelection(menuRef: React.RefObject<HTMLElement | nu
   const updateRange = useCallback((nextRange: Range | null) => {
     setRange(nextRange);
     if (nextRange) overlayActions?.showSelection();
-    else if (contextualRef.current?.type === 'selection') overlayActions?.clearContextual();
+    else if (contextualRef.current?.type === "selection") overlayActions?.clearContextual();
   }, [overlayActions]);
 
   const visibleRange = contextual
-    ? contextual.type === 'selection' ? range : null
+    ? contextual.type === "selection" ? range : null
     : range;
 
   const finalizeFromSelection = useCallback(() => {
+    if (suspendSelectionClearRef?.current) return;
     const iframeDoc = session.document;
     if (
-      contextualRef.current?.type === 'resize'
+      contextualRef.current?.type === "resize"
       || iframeDoc?.documentElement.dataset.annotationResizeId
     ) return;
 
@@ -95,10 +235,9 @@ export function useAnnotationSelection(menuRef: React.RefObject<HTMLElement | nu
     const r = sel.getRangeAt(0).cloneRange();
     const contentRoot = session.root;
     if (!iframeDoc || !contentRoot) {
-      console.log("No iframe document or content root found for selection");
       updateRange(null);
-      return
-    };
+      return;
+    }
 
     if (!rangeInsideRoot(r, contentRoot)) {
       updateRange(null);
@@ -106,57 +245,84 @@ export function useAnnotationSelection(menuRef: React.RefObject<HTMLElement | nu
     }
 
     updateRange(r);
-  }, [session.document, session.frame, session.root, updateRange]);
+  }, [session.document, session.frame, session.root, suspendSelectionClearRef, updateRange]);
 
   // Debounced fallback used for selection handle drags on mobile
-  const debouncedFinalize = useDebouncedCallback(finalizeFromSelection as (...args: unknown[]) => void, 100);
+  const debouncedFinalize = useDebouncedCallback(
+    finalizeFromSelection as (...args: unknown[]) => void,
+    100,
+  );
 
   // While selection is changing, hide the menu immediately
   const handleSelectionChanging = useCallback(() => {
+    if (suspendSelectionClearRef?.current) return;
     const iframeDoc = session.document;
     if (
-      contextualRef.current?.type === 'resize'
+      contextualRef.current?.type === "resize"
       || iframeDoc?.documentElement.dataset.annotationResizeId
     ) return;
     updateRange(null);
-  }, [session.document, updateRange]);
+  }, [session.document, suspendSelectionClearRef, updateRange]);
 
   const handlePointerUp = useCallback(() => {
     window.requestAnimationFrame(finalizeFromSelection);
   }, [finalizeFromSelection]);
 
   const handlePointerDown = useCallback((e: PointerEvent) => {
+    if (suspendSelectionClearRef?.current) return;
     const target = e.target as Element;
     if (menuRef.current && menuRef.current.contains(target)) {
       return;
     }
     updateRange(null);
-  }, [menuRef, updateRange]);
+  }, [menuRef, suspendSelectionClearRef, updateRange]);
+
+  const handleKeyDown = useCallback((e: KeyboardEvent) => {
+    if (e.key === "Escape") {
+      updateRange(null);
+    }
+  }, [updateRange]);
 
   useEffect(() => {
     if (!session.ready) return;
     const iDoc = session.document;
     if (!iDoc) return;
 
-    iDoc.addEventListener('pointerdown', handlePointerDown as EventListener, { capture: true });
-    iDoc.addEventListener('pointerup', handlePointerUp as EventListener, { capture: true });
+    iDoc.addEventListener("pointerdown", handlePointerDown as EventListener, { capture: true });
+    iDoc.addEventListener("pointerup", handlePointerUp as EventListener, { capture: true });
+    iDoc.addEventListener("keydown", handleKeyDown as EventListener);
     if (isMobile) {
-      iDoc.addEventListener('selectionchange', debouncedFinalize);
-      iDoc.addEventListener('selectionchange', handleSelectionChanging);
+      iDoc.addEventListener("selectionchange", debouncedFinalize);
+      iDoc.addEventListener("selectionchange", handleSelectionChanging);
     }
 
     return () => {
-      iDoc.removeEventListener('pointerdown', handlePointerDown as EventListener, { capture: true });
-      iDoc.removeEventListener('pointerup', handlePointerUp as EventListener, { capture: true });
+      iDoc.removeEventListener("pointerdown", handlePointerDown as EventListener, { capture: true });
+      iDoc.removeEventListener("pointerup", handlePointerUp as EventListener, { capture: true });
+      iDoc.removeEventListener("keydown", handleKeyDown as EventListener);
       if (isMobile) {
-        iDoc.removeEventListener('selectionchange', debouncedFinalize);
-        iDoc.removeEventListener('selectionchange', handleSelectionChanging);
+        iDoc.removeEventListener("selectionchange", debouncedFinalize);
+        iDoc.removeEventListener("selectionchange", handleSelectionChanging);
       }
     };
-  }, [session.document, session.ready, isMobile, handlePointerUp, handlePointerDown, debouncedFinalize, handleSelectionChanging]);
+  }, [
+    session.document,
+    session.ready,
+    isMobile,
+    handlePointerUp,
+    handlePointerDown,
+    handleKeyDown,
+    debouncedFinalize,
+    handleSelectionChanging,
+  ]);
 
+  const dismissSelection = useCallback(() => {
+    const iframeWin = session.frame?.contentWindow;
+    iframeWin?.getSelection()?.removeAllRanges();
+    updateRange(null);
+  }, [session.frame, updateRange]);
 
-  function createHighlight() {
+  function createHighlight(options: CreateHighlightOptions = {}) {
     if (!range) return;
     const contentRoot = session.root;
     if (!contentRoot || !rangeInsideRoot(range, contentRoot)) {
@@ -190,7 +356,7 @@ export function useAnnotationSelection(menuRef: React.RefObject<HTMLElement | nu
     // text. Use the anchor's canonical, single-representation quote.
     const text = position.exact;
     const id = crypto.randomUUID();
-    const colorId = currentHighlightColorId;
+    const colorId = options.colorId ?? currentHighlightColorId;
     const optimisticHex = resolveColorHex(colorId);
 
     // Clear the live selection and paint the highlight synchronously before
@@ -200,7 +366,12 @@ export function useAnnotationSelection(menuRef: React.RefObject<HTMLElement | nu
     if (sel) sel.removeAllRanges();
 
     highlightRange(range, optimisticHex, id);
-    updateRange(null);
+    if (options.openComment && overlayActions) {
+      setRange(null);
+      overlayActions.openCommentEditor(id);
+    } else {
+      updateRange(null);
+    }
 
     void addAnnotation({
       id,
@@ -217,10 +388,12 @@ export function useAnnotationSelection(menuRef: React.RefObject<HTMLElement | nu
       },
       () => {
         session.removeHighlight(id);
+        if (options.openComment && overlayActions) {
+          overlayActions.clearContextual();
+        }
       },
     );
   }
 
-  return { range: visibleRange, createHighlight };
+  return { range: visibleRange, createHighlight, dismissSelection };
 }
-

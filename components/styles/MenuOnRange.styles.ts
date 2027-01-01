@@ -1,105 +1,105 @@
 import { useLayoutEffect, useState } from "react";
-import { useMobile, useElementWidth } from "../../src/hooks";
+import { useElementWidth, useMobile } from "../../src/hooks";
+import {
+  clampedFloatingPosition,
+  createContextualToolbarBaseStyles,
+} from "./contextualToolbar";
 
 export default function useMenuOnRangeStyles(
   ref: React.RefObject<HTMLElement | null>,
   range: Range | null,
   frame: HTMLIFrameElement | null,
+  contentRoot: HTMLElement | null,
 ) {
   const { isMobile } = useMobile();
   const menuWidth = useElementWidth(ref, range);
-  const [position, setPosition] = useState({ top: 0, left: 0 });
+  const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null);
 
   useLayoutEffect(() => {
-    if (!range) return;
+    if (!range) {
+      return;
+    }
 
-    const updatePosition = () => {
+    const measure = () => {
       try {
         const rect = range.getBoundingClientRect();
-        const iframeRect = frame?.getBoundingClientRect();
-        const anchor = {
-          top: rect.top + (iframeRect?.top ?? 0),
-          bottom: rect.bottom + (iframeRect?.top ?? 0),
-          left: rect.left + (iframeRect?.left ?? 0),
-          width: rect.width,
-        };
+        if (rect.width === 0 && rect.height === 0) {
+          setAnchorRect(null);
+          return;
+        }
+        const iframeBounds = frame?.getBoundingClientRect();
+        const left = rect.left + (iframeBounds?.left ?? 0);
+        const top = rect.top + (iframeBounds?.top ?? 0);
+        const translated = new DOMRect(left, top, rect.width, rect.height);
 
-        const visualViewport = window.visualViewport;
-        const viewportLeft = visualViewport?.offsetLeft ?? 0;
-        const viewportTop = visualViewport?.offsetTop ?? 0;
-        const viewportWidth = visualViewport?.width ?? window.innerWidth;
-        const viewportHeight = visualViewport?.height ?? window.innerHeight;
-        const viewportRight = viewportLeft + viewportWidth;
-        const viewportBottom = viewportTop + viewportHeight;
-        const gap = 10;
-        const margin = 12;
-        const estimatedWidth = menuWidth || (isMobile ? 126 : 112);
-        const estimatedHeight = isMobile ? 42 : 36;
-        const below = anchor.bottom + gap;
-        const above = anchor.top - estimatedHeight - gap;
+        if (
+          iframeBounds
+          && (translated.bottom < iframeBounds.top
+            || translated.top > iframeBounds.bottom
+            || translated.right < iframeBounds.left
+            || translated.left > iframeBounds.right)
+        ) {
+          setAnchorRect(null);
+          return;
+        }
 
-        setPosition({
-          top: below + estimatedHeight <= viewportBottom - margin
-            ? below
-            : Math.max(viewportTop + margin, above),
-          left: Math.min(
-            Math.max(anchor.left + (anchor.width / 2) - (estimatedWidth / 2), viewportLeft + margin),
-            Math.max(viewportLeft + margin, viewportRight - estimatedWidth - margin),
-          ),
-        });
+        setAnchorRect(translated);
       } catch {
-        setPosition({ top: 0, left: 0 });
+        setAnchorRect(null);
       }
     };
 
     const iframeWindow = frame?.contentWindow;
+    const iframeDocument = frame?.contentDocument;
     const visualViewport = window.visualViewport;
-    updatePosition();
-    iframeWindow?.addEventListener('scroll', updatePosition, { passive: true });
-    iframeWindow?.addEventListener('resize', updatePosition);
-    window.addEventListener('resize', updatePosition);
-    visualViewport?.addEventListener('resize', updatePosition);
-    visualViewport?.addEventListener('scroll', updatePosition);
+    const animationFrame = window.requestAnimationFrame(measure);
+    measure();
+
+    iframeWindow?.addEventListener("scroll", measure, { passive: true });
+    iframeDocument?.addEventListener("scroll", measure, { passive: true, capture: true });
+    iframeWindow?.addEventListener("resize", measure);
+    window.addEventListener("resize", measure);
+    visualViewport?.addEventListener("resize", measure);
+    visualViewport?.addEventListener("scroll", measure);
+
+    const resizeObserver = contentRoot && typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(measure)
+      : null;
+    if (contentRoot && resizeObserver) resizeObserver.observe(contentRoot);
 
     return () => {
-      iframeWindow?.removeEventListener('scroll', updatePosition);
-      iframeWindow?.removeEventListener('resize', updatePosition);
-      window.removeEventListener('resize', updatePosition);
-      visualViewport?.removeEventListener('resize', updatePosition);
-      visualViewport?.removeEventListener('scroll', updatePosition);
+      window.cancelAnimationFrame(animationFrame);
+      iframeWindow?.removeEventListener("scroll", measure);
+      iframeDocument?.removeEventListener("scroll", measure, true);
+      iframeWindow?.removeEventListener("resize", measure);
+      window.removeEventListener("resize", measure);
+      visualViewport?.removeEventListener("resize", measure);
+      visualViewport?.removeEventListener("scroll", measure);
+      resizeObserver?.disconnect();
     };
-  }, [frame, isMobile, menuWidth, range]);
+  }, [contentRoot, frame, range]);
+
+  const activeRect = range ? anchorRect : null;
+  const estimatedWidth = menuWidth || (isMobile ? 162 : 138);
+  const estimatedHeight = isMobile ? 58 : 50;
+  const position = activeRect
+    ? clampedFloatingPosition(activeRect, estimatedWidth, estimatedHeight, 10)
+    : { top: 0, left: 0 };
+
+  const base = createContextualToolbarBaseStyles(isMobile);
 
   return {
+    visible: Boolean(activeRect),
+    controlSize: base.controlSize,
+
     menuContainer: {
-      position: 'fixed' as const,
-      zIndex: 1,
-      borderRadius: 'var(--ds-radius-full)',
-      border: '1px solid rgba(255, 255, 255, 0.25)',
-      background: 'linear-gradient(145deg, var(--ds-color-blue-500), var(--ds-color-blue-700))',
-      boxShadow: '0 12px 30px rgba(37, 99, 235, 0.3)',
-      backdropFilter: 'blur(18px)',
-      WebkitTapHighlightColor: 'transparent',
-      ...(isMobile ? {
-        minHeight: 42,
-        padding: '0 var(--ds-space-4) 0 var(--ds-space-2)',
-        fontSize: 'var(--ds-font-size-sm)',
-      } : {
-        minHeight: 36,
-        padding: '0 var(--ds-space-3) 0 6px',
-      }),
+      ...base.menuSurface,
       ...position,
     },
 
-    colorPreview: (color: string): React.CSSProperties => ({
-      width: isMobile ? 30 : 26,
-      height: isMobile ? 30 : 26,
-      display: 'inline-grid',
-      placeItems: 'center',
-      borderRadius: 'var(--ds-radius-full)',
-      color: 'white',
-      background: 'rgba(255, 255, 255, 0.14)',
-      boxShadow: `inset 0 -3px 0 ${color}, 0 0 0 1px rgba(255, 255, 255, 0.12)`,
-    }),
+    iconWrap: base.iconWrap,
+    highlightIcon: base.highlightIcon,
+    colorSwatch: base.colorSwatch,
+    separator: base.separator,
   };
 }
