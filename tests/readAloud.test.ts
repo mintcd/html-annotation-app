@@ -10,16 +10,24 @@ import {
   READ_ALOUD_HIGHLIGHT_NAME,
   READ_ALOUD_STYLE_ID,
 } from "../src/plugins/read-aloud/dom.ts";
+import { createWebAudioStreamPlayer } from "../src/plugins/read-aloud/audioStream.ts";
 import {
   buildTtsEndpointUrl,
   clampTtsPauseMs,
   computeProtectedCacheIndices,
+  computeRemainingTransitionPauseMs,
   computeTransitionPauseMs,
+  computeWebAudioPauseOffsetSec,
+  createMediaSessionAnchorWavBytes,
+  createSilentWavBytes,
   decideTtsTransitionLoading,
   formatTtsVoiceLabel,
   formatTtsVoiceName,
+  getTtsRetryDelayMs,
   isLocalTtsBaseUrl,
+  isRetryableTtsError,
   MAX_TTS_INPUT_CHARS,
+  MAX_TTS_PAUSE_MS,
   normalizeCustomTtsBaseUrl,
   normalizeTtsVoices,
   planTtsPrefetchIndices,
@@ -27,7 +35,10 @@ import {
   selectAudioCacheEvictionKeys,
   splitTextIntoSentences,
   TTS_CONTINUOUS_LOADING_GRACE_MS,
+  TTS_FETCH_RETRY_DELAYS_MS,
   TTS_MAX_AUDIO_CACHE_ENTRIES,
+  TTS_MEDIA_SESSION_ANCHOR_MS,
+  TTS_SILENT_WAV_SAMPLE_RATE,
   validateTtsSpeechRequest,
 } from "../src/plugins/read-aloud/tts.ts";
 import { resolveTtsServerTarget, TtsConfigError } from "../src/server/tts.ts";
@@ -386,4 +397,478 @@ test("decideTtsTransitionLoading keeps continuous and cached transitions flicker
     decideTtsTransitionLoading({ previousStatus: "paused", hasCachedAudio: false }),
     { immediateStatus: "loading", deferLoadingMs: null },
   );
+});
+
+test("createSilentWavBytes generates a valid mono 8-bit PCM silent WAV with clamping", () => {
+  const wav = createSilentWavBytes(150);
+  const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+  const readAscii = (offset: number, length: number) =>
+    String.fromCharCode(...wav.slice(offset, offset + length));
+
+  const expectedSamples = Math.round((TTS_SILENT_WAV_SAMPLE_RATE * 150) / 1000);
+  assert.equal(expectedSamples, 1200);
+  assert.equal(wav.byteLength, 44 + expectedSamples);
+  assert.equal(readAscii(0, 4), "RIFF");
+  assert.equal(view.getUint32(4, true), 36 + expectedSamples);
+  assert.equal(readAscii(8, 4), "WAVE");
+  assert.equal(readAscii(12, 4), "fmt ");
+  assert.equal(view.getUint32(16, true), 16);
+  assert.equal(view.getUint16(20, true), 1);
+  assert.equal(view.getUint16(22, true), 1);
+  assert.equal(view.getUint32(24, true), TTS_SILENT_WAV_SAMPLE_RATE);
+  assert.equal(view.getUint32(28, true), TTS_SILENT_WAV_SAMPLE_RATE);
+  assert.equal(view.getUint16(32, true), 1);
+  assert.equal(view.getUint16(34, true), 8);
+  assert.equal(readAscii(36, 4), "data");
+  assert.equal(view.getUint32(40, true), expectedSamples);
+  assert.equal(wav.slice(44).every((byte) => byte === 0x80), true);
+
+  const clampedLow = createSilentWavBytes(0);
+  assert.equal(clampedLow.byteLength, 44 + Math.round((TTS_SILENT_WAV_SAMPLE_RATE * 20) / 1000));
+
+  const clampedHigh = createSilentWavBytes(99999);
+  assert.equal(
+    clampedHigh.byteLength,
+    44 + Math.round((TTS_SILENT_WAV_SAMPLE_RATE * MAX_TTS_PAUSE_MS) / 1000),
+  );
+});
+
+test("isRetryableTtsError and getTtsRetryDelayMs classify transient errors and backoff bounds", () => {
+  assert.equal(isRetryableTtsError(new TypeError("Failed to fetch")), true);
+
+  for (const status of [408, 429, 500, 502, 503, 504]) {
+    assert.equal(isRetryableTtsError(new Error("HTTP error"), status), true);
+    assert.equal(isRetryableTtsError(Object.assign(new Error("HTTP error"), { status })), true);
+  }
+
+  const abortError = new Error("Aborted");
+  abortError.name = "AbortError";
+  assert.equal(isRetryableTtsError(abortError), false);
+  assert.equal(isRetryableTtsError(abortError, 503), false);
+
+  for (const status of [400, 401, 403, 404, 422]) {
+    assert.equal(isRetryableTtsError(new Error("Client error"), status), false);
+    assert.equal(isRetryableTtsError(Object.assign(new Error("Client error"), { status })), false);
+  }
+
+  assert.equal(isRetryableTtsError(new Error("Unknown error")), false);
+
+  assert.deepEqual(Array.from(TTS_FETCH_RETRY_DELAYS_MS), [500, 1500, 3000]);
+  assert.equal(getTtsRetryDelayMs(0), 500);
+  assert.equal(getTtsRetryDelayMs(1), 1500);
+  assert.equal(getTtsRetryDelayMs(2), 3000);
+  assert.equal(getTtsRetryDelayMs(3), null);
+  assert.equal(getTtsRetryDelayMs(-1), null);
+  assert.equal(getTtsRetryDelayMs(1.5), null);
+  assert.equal(getTtsRetryDelayMs(Number.NaN), null);
+});
+
+test("computeRemainingTransitionPauseMs and computeWebAudioPauseOffsetSec handle gaps and clamping", () => {
+  assert.equal(computeRemainingTransitionPauseMs(450, 120), 330);
+  assert.equal(computeRemainingTransitionPauseMs(150, 400), 0);
+  assert.equal(computeRemainingTransitionPauseMs(Number.NaN, 100), 0);
+  assert.equal(computeRemainingTransitionPauseMs(200, Number.NaN), 200);
+
+  // Paused during scheduled silence gap before sentence starts -> offset stays 0.
+  assert.equal(
+    computeWebAudioPauseOffsetSec({
+      baseOffsetSec: 0,
+      scheduledStartSec: 10.45,
+      currentTimeSec: 10.1,
+      durationSec: 4.0,
+    }),
+    0,
+  );
+
+  // Paused mid-sentence -> exact elapsed offset.
+  assert.equal(
+    computeWebAudioPauseOffsetSec({
+      baseOffsetSec: 1.0,
+      scheduledStartSec: 10.0,
+      currentTimeSec: 11.75,
+      durationSec: 4.0,
+    }),
+    2.75,
+  );
+
+  // Clamped at duration end.
+  assert.equal(
+    computeWebAudioPauseOffsetSec({
+      baseOffsetSec: 0,
+      scheduledStartSec: 10.0,
+      currentTimeSec: 20.0,
+      durationSec: 4.0,
+    }),
+    4.0,
+  );
+  assert.equal(
+    computeWebAudioPauseOffsetSec({
+      baseOffsetSec: 0,
+      scheduledStartSec: 10.0,
+      currentTimeSec: 12.0,
+      durationSec: 0,
+    }),
+    0,
+  );
+});
+
+test("createMediaSessionAnchorWavBytes generates a valid 16-bit mono near-silent WAV >= 6s", () => {
+  const wav = createMediaSessionAnchorWavBytes(TTS_MEDIA_SESSION_ANCHOR_MS);
+  const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+  const readAscii = (offset: number, length: number) =>
+    String.fromCharCode(...wav.slice(offset, offset + length));
+
+  const expectedSamples = Math.round((TTS_SILENT_WAV_SAMPLE_RATE * 10_000) / 1000);
+  const expectedDataSize = expectedSamples * 2;
+  assert.equal(expectedSamples, 80_000);
+  assert.equal(wav.byteLength, 44 + expectedDataSize);
+  assert.equal(readAscii(0, 4), "RIFF");
+  assert.equal(view.getUint32(4, true), 36 + expectedDataSize);
+  assert.equal(readAscii(8, 4), "WAVE");
+  assert.equal(readAscii(12, 4), "fmt ");
+  assert.equal(view.getUint32(16, true), 16);
+  assert.equal(view.getUint16(20, true), 1);
+  assert.equal(view.getUint16(22, true), 1);
+  assert.equal(view.getUint32(24, true), TTS_SILENT_WAV_SAMPLE_RATE);
+  assert.equal(view.getUint32(28, true), TTS_SILENT_WAV_SAMPLE_RATE * 2);
+  assert.equal(view.getUint16(32, true), 2);
+  assert.equal(view.getUint16(34, true), 16);
+  assert.equal(readAscii(36, 4), "data");
+  assert.equal(view.getUint32(40, true), expectedDataSize);
+
+  // Samples alternate +1 / -1 LSB (strictly non-zero, zero DC offset).
+  let sum = 0;
+  for (let i = 0; i < expectedSamples; i++) {
+    const sample = view.getInt16(44 + i * 2, true);
+    assert.equal(sample, i % 2 === 0 ? 1 : -1);
+    sum += sample;
+  }
+  assert.equal(sum, 0);
+
+  // Clamps below 6s (keeps Chrome Android >= 5s requirement) and above 30s.
+  const clampedLow = createMediaSessionAnchorWavBytes(1000);
+  assert.equal(
+    clampedLow.byteLength,
+    44 + Math.round((TTS_SILENT_WAV_SAMPLE_RATE * 6_000) / 1000) * 2,
+  );
+  const clampedHigh = createMediaSessionAnchorWavBytes(99_999);
+  assert.equal(
+    clampedHigh.byteLength,
+    44 + Math.round((TTS_SILENT_WAV_SAMPLE_RATE * 30_000) / 1000) * 2,
+  );
+});
+
+test("createWebAudioStreamPlayer plays via AudioContext.destination with one looping anchor <audio src>", async () => {
+  const mockDestination = { id: "audio-destination" } as unknown as AudioDestinationNode;
+  const createdSources: Array<{
+    buffer: AudioBuffer | null;
+    connectedTo: unknown;
+    startedAt: number | null;
+    startedOffset: number | null;
+    stopped: boolean;
+    onended: (() => void) | null;
+    connect: (target: unknown) => void;
+    disconnect: () => void;
+    start: (when?: number, offset?: number) => void;
+    stop: () => void;
+  }> = [];
+
+  let mockCurrentTime = 10;
+  let mockState: AudioContextState = "suspended";
+  let suspendCalls = 0;
+  let resumeCalls = 0;
+  let closeCalls = 0;
+  let srcAssignments = 0;
+  let currentSrc = "";
+  let audioPaused = true;
+  let audioPlayCalls = 0;
+  let audioPauseCalls = 0;
+  let externalPauseCalls = 0;
+  let revokedUrl: string | null = null;
+
+  const mockCtx = {
+    get currentTime() {
+      return mockCurrentTime;
+    },
+    get state() {
+      return mockState;
+    },
+    destination: mockDestination,
+    createBufferSource: () => {
+      const source = {
+        buffer: null as AudioBuffer | null,
+        connectedTo: null as unknown,
+        startedAt: null as number | null,
+        startedOffset: null as number | null,
+        stopped: false,
+        onended: null as (() => void) | null,
+        connect: (target: unknown) => {
+          source.connectedTo = target;
+        },
+        disconnect: () => {},
+        start: (when = 0, offset = 0) => {
+          source.startedAt = when;
+          source.startedOffset = offset;
+        },
+        stop: () => {
+          source.stopped = true;
+        },
+      };
+      createdSources.push(source);
+      return source;
+    },
+    resume: async () => {
+      resumeCalls += 1;
+      mockState = "running";
+    },
+    suspend: async () => {
+      suspendCalls += 1;
+      mockState = "suspended";
+    },
+    close: async () => {
+      closeCalls += 1;
+      mockState = "closed";
+    },
+    decodeAudioData: async (buf: ArrayBuffer) => ({ duration: buf.byteLength / 1000 } as AudioBuffer),
+  } as unknown as AudioContext;
+
+  const mockAudio = {
+    preload: "",
+    loop: false,
+    muted: true,
+    volume: 0,
+    onplaying: null as (() => void) | null,
+    onpause: null as ((event: Event) => void) | null,
+    get src() {
+      return currentSrc;
+    },
+    set src(value: string) {
+      srcAssignments += 1;
+      currentSrc = value;
+    },
+    get paused() {
+      return audioPaused;
+    },
+    play: async () => {
+      audioPlayCalls += 1;
+      audioPaused = false;
+    },
+    pause: () => {
+      audioPauseCalls += 1;
+      audioPaused = true;
+      mockAudio.onpause?.(new Event("pause"));
+    },
+  } as unknown as HTMLAudioElement;
+
+  const player = createWebAudioStreamPlayer({
+    createAudioContext: () => mockCtx,
+    createAudioElement: () => mockAudio,
+    createAnchorUrl: () => "blob:anchor-10s",
+    revokeAnchorUrl: (url) => {
+      revokedUrl = url;
+    },
+    onExternalPause: () => {
+      externalPauseCalls += 1;
+    },
+  });
+
+  // First sentence assigns anchor src once, loops, and connects speech to ctx.destination.
+  let ended1 = 0;
+  await player.playBuffer({ duration: 4.0 } as AudioBuffer, {
+    onEnded: () => { ended1 += 1; },
+  });
+  assert.equal(srcAssignments, 1);
+  assert.equal(currentSrc, "blob:anchor-10s");
+  assert.equal(mockAudio.loop, true);
+  assert.equal(mockAudio.muted, false);
+  assert.equal(mockAudio.volume, 1);
+  assert.equal(audioPlayCalls, 1);
+  assert.equal(resumeCalls, 1);
+  assert.equal(createdSources.length, 1);
+  assert.equal(createdSources[0].connectedTo, mockDestination);
+  assert.equal(createdSources[0].startedAt, 10);
+  assert.equal(createdSources[0].startedOffset, 0);
+
+  // Second sentence with a 450 ms pause reuses the exact same anchor without reassigning src.
+  mockCurrentTime = 14;
+  let ended2 = 0;
+  await player.playBuffer({ duration: 5.0 } as AudioBuffer, {
+    delayMs: 450,
+    onEnded: () => { ended2 += 1; },
+  });
+  assert.equal(srcAssignments, 1);
+  assert.equal(currentSrc, "blob:anchor-10s");
+  assert.equal(createdSources.length, 2);
+  assert.equal(createdSources[1].startedAt, 14.45);
+  assert.equal(createdSources[1].startedOffset, 0);
+
+  // Pausing during the scheduled silence gap yields offset 0 and does not trigger onExternalPause.
+  mockCurrentTime = 14.2;
+  const gapPause = player.pause();
+  assert.equal(gapPause.hasActiveBuffer, true);
+  assert.equal(gapPause.pausedAtSec, 0);
+  assert.equal(ended1, 0);
+  assert.equal(ended2, 0);
+  assert.equal(audioPaused, true);
+  assert.equal(mockState, "suspended");
+  assert.equal(suspendCalls, 1);
+  assert.equal(externalPauseCalls, 0);
+
+  // Resuming starts cleanly at offset 0 and advances when finished.
+  mockCurrentTime = 20;
+  assert.equal(await player.resume(), true);
+  assert.equal(createdSources.length, 3);
+  assert.equal(createdSources[2].startedOffset, 0);
+  assert.equal(audioPaused, false);
+
+  // External OS pause (e.g., headphone unplug) notifies onExternalPause.
+  mockAudio.onpause?.(new Event("pause"));
+  assert.equal(externalPauseCalls, 1);
+
+  // Mid-sentence pause records exact offset (1.75 s) and resume continues from 1.75 s.
+  mockCurrentTime = 21.75;
+  const midPause = player.pause();
+  assert.equal(midPause.hasActiveBuffer, true);
+  assert.equal(midPause.pausedAtSec, 1.75);
+  assert.equal(ended2, 0);
+  assert.equal(externalPauseCalls, 1);
+
+  mockCurrentTime = 25;
+  assert.equal(await player.resume(), true);
+  assert.equal(createdSources.length, 4);
+  assert.equal(createdSources[3].startedOffset, 1.75);
+  createdSources[3].onended?.();
+  assert.equal(ended2, 1);
+
+  // holdStreamSilent stops active source without pausing anchor <audio> or changing src.
+  let ended3 = 0;
+  await player.playBuffer({ duration: 3.0 } as AudioBuffer, {
+    onEnded: () => { ended3 += 1; },
+  });
+  const pauseCallsBeforeHold = audioPauseCalls;
+  player.holdStreamSilent();
+  assert.equal(createdSources[4].stopped, true);
+  assert.equal(audioPauseCalls, pauseCallsBeforeHold);
+  assert.equal(audioPaused, false);
+  assert.equal(currentSrc, "blob:anchor-10s");
+  createdSources[4].onended?.();
+  assert.equal(ended3, 0);
+
+  // stop pauses anchor <audio> and suspends AudioContext while retaining src.
+  player.stop();
+  assert.equal(audioPaused, true);
+  assert.equal(mockState, "suspended");
+  assert.equal(currentSrc, "blob:anchor-10s");
+  assert.equal(externalPauseCalls, 1);
+
+  // dispose closes AudioContext, revokes anchor URL, and clears src.
+  player.dispose();
+  assert.equal(closeCalls, 1);
+  assert.equal(revokedUrl, "blob:anchor-10s");
+  assert.equal(currentSrc, "");
+});
+
+test("createWebAudioStreamPlayer cold-start holdStreamSilent + unlock succeeds without aborting pending play()", async () => {
+  let mockState: AudioContextState = "suspended";
+  let audioPaused = true;
+  let audioPlayCalls = 0;
+  let audioPauseCalls = 0;
+  let pendingPlay: { resolve: () => void; reject: (reason: unknown) => void } | null = null;
+
+  const mockCtx = {
+    currentTime: 0,
+    get state() {
+      return mockState;
+    },
+    destination: {} as AudioDestinationNode,
+    createBufferSource: () => ({
+      buffer: null,
+      onended: null,
+      connect: () => {},
+      disconnect: () => {},
+      start: () => {},
+      stop: () => {},
+    }),
+    resume: async () => {
+      mockState = "running";
+    },
+    suspend: async () => {
+      mockState = "suspended";
+    },
+    close: async () => {
+      mockState = "closed";
+    },
+    decodeAudioData: async (buf: ArrayBuffer) => ({ duration: buf.byteLength / 1000 } as AudioBuffer),
+  } as unknown as AudioContext;
+
+  const mockAudio = {
+    preload: "",
+    loop: false,
+    muted: false,
+    volume: 1,
+    src: "",
+    onplaying: null,
+    onpause: null,
+    get paused() {
+      return audioPaused;
+    },
+    play: () => {
+      audioPlayCalls += 1;
+      return new Promise<void>((resolve, reject) => {
+        pendingPlay = {
+          resolve: () => {
+            audioPaused = false;
+            pendingPlay = null;
+            resolve();
+          },
+          reject: (reason: unknown) => {
+            pendingPlay = null;
+            reject(reason);
+          },
+        };
+        queueMicrotask(() => {
+          pendingPlay?.resolve();
+        });
+      });
+    },
+    pause: () => {
+      audioPauseCalls += 1;
+      audioPaused = true;
+      if (pendingPlay) {
+        const abortError = new Error("The play() request was interrupted by a call to pause().");
+        abortError.name = "AbortError";
+        pendingPlay.reject(abortError);
+      }
+    },
+  } as unknown as HTMLAudioElement;
+
+  const player = createWebAudioStreamPlayer({
+    createAudioContext: () => mockCtx,
+    createAudioElement: () => mockAudio,
+    createAnchorUrl: () => "blob:anchor-10s",
+    revokeAnchorUrl: () => {},
+  });
+
+  // Cold-start ordering: holdStreamSilent() before unlock(), deduplicating concurrent unlock() calls.
+  player.holdStreamSilent();
+  const p1 = player.unlock();
+  const p2 = player.unlock();
+  assert.equal(audioPlayCalls, 1);
+  assert.equal(audioPauseCalls, 0);
+  assert.deepEqual(await Promise.all([p1, p2]), [true, true]);
+
+  // Calling stop() while a new unlock() is pending safely resolves false without throwing,
+  // and a subsequent unlock() recovers cleanly.
+  audioPaused = true;
+  const abortedUnlock = player.unlock();
+  assert.equal(audioPlayCalls, 2);
+  player.stop();
+  assert.equal(await abortedUnlock, false);
+  assert.equal(audioPauseCalls, 1);
+
+  assert.equal(await player.unlock(), true);
+  assert.equal(audioPlayCalls, 3);
+  assert.equal(audioPaused, false);
+
+  player.dispose();
 });

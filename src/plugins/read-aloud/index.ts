@@ -13,24 +13,37 @@ import {
   type ReadAloudSentence,
 } from "./dom.ts";
 import {
+  createWebAudioStreamPlayer,
+  supportsWebAudioStream,
+  type WebAudioStreamPlayer,
+} from "./audioStream.ts";
+import {
   buildTtsEndpointUrl,
   clampTtsPauseMs,
   clampTtsSpeed,
   computeProtectedCacheIndices,
+  computeRemainingTransitionPauseMs,
   computeTransitionPauseMs,
+  computeWebAudioPauseOffsetSec,
+  createSilentWavBytes,
   decideTtsTransitionLoading,
   DEFAULT_PARAGRAPH_PAUSE_MS,
   DEFAULT_SENTENCE_PAUSE_MS,
   DEFAULT_TTS_MODEL,
   DEFAULT_TTS_SPEED,
   DEFAULT_TTS_VOICE_ID,
+  formatTtsVoiceName,
+  getTtsRetryDelayMs,
   isLocalTtsBaseUrl,
+  isRetryableTtsError,
+  MAX_TTS_PAUSE_MS,
   normalizeCustomTtsBaseUrl,
   normalizeTtsVoices,
   planTtsPrefetchIndices,
   resolveVoiceSelection,
   selectAudioCacheEvictionKeys,
   TTS_MAX_AUDIO_CACHE_ENTRIES,
+  TTS_SILENCE_KEEPALIVE_MS,
   type TtsServerConfig,
   type TtsVoice,
 } from "./tts.ts";
@@ -96,10 +109,31 @@ export type ReadAloudPluginState = {
   readonly reloadVoices: () => Promise<void>;
 };
 
-type CachedAudioEntry = {
-  promise: Promise<string>;
-  url?: string;
+type CachedAudioData = {
+  readonly arrayBuffer: ArrayBuffer;
+  readonly mimeType: string;
+  audioBuffer?: AudioBuffer;
+  objectUrl?: string;
 };
+
+type CachedAudioEntry = {
+  promise: Promise<CachedAudioData>;
+  data?: CachedAudioData;
+};
+
+function getFallbackObjectUrl(data: CachedAudioData): string | null {
+  if (data.objectUrl) return data.objectUrl;
+  if (
+    typeof Blob === "undefined"
+    || typeof URL === "undefined"
+    || typeof URL.createObjectURL !== "function"
+  ) {
+    return null;
+  }
+  const blob = new Blob([data.arrayBuffer], { type: data.mimeType || "audio/mpeg" });
+  data.objectUrl = URL.createObjectURL(blob);
+  return data.objectUrl;
+}
 
 function readStoredString(key: string, fallback = ""): string {
   if (typeof window === "undefined") return fallback;
@@ -151,6 +185,50 @@ function isInteractiveDoubleClickTarget(target: EventTarget | null): boolean {
   const element = node.nodeType === 1 ? (node as Element) : node.parentElement;
   if (!element || typeof element.closest !== "function") return false;
   return Boolean(element.closest(INTERACTIVE_DOUBLE_CLICK_SELECTOR));
+}
+
+class TtsHttpError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "TtsHttpError";
+    this.status = status;
+  }
+}
+
+function createAbortError(): Error {
+  const error = new Error("Aborted");
+  error.name = "AbortError";
+  return error;
+}
+
+function delayWithAbort(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return Promise.reject(createAbortError());
+  }
+
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      reject(createAbortError());
+    };
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function resolveMediaSessionAlbum(pageUrl: string): string {
+  try {
+    const hostname = new URL(pageUrl).hostname;
+    if (hostname) return hostname;
+  } catch {
+    // Ignore invalid or relative URLs.
+  }
+  return "Annotation Studio";
 }
 
 function speechCacheKey(
@@ -238,6 +316,9 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
 
   const highlighterRef = useRef<ReadAloudHighlighter | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const streamPlayerRef = useRef<WebAudioStreamPlayer | null>(null);
+  const streamModeDisabledRef = useRef(false);
+  const pauseRef = useRef<() => void>(() => {});
   const pauseTimerRef = useRef<number | null>(null);
   const loadingGraceTimerRef = useRef<number | null>(null);
   const playRunIdRef = useRef(0);
@@ -245,6 +326,10 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
   const loadedAudioKeyRef = useRef<string | null>(null);
   const activePlayingKeyRef = useRef<string | null>(null);
   const activePlayingUrlRef = useRef<string | null>(null);
+  const silentWavUrlsRef = useRef<Map<number, string>>(new Map());
+  const playingSilenceGapRef = useRef<{ readonly nextIndex: number } | null>(null);
+  const playingKeepaliveRef = useRef(false);
+  const networkRecoveryIndexRef = useRef<number | null>(null);
   const audioCacheRef = useRef<Map<string, CachedAudioEntry>>(new Map());
   const inFlightControllersRef = useRef<Map<string, AbortController>>(new Map());
 
@@ -292,9 +377,9 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
 
   const clearAudioCache = useCallback(() => {
     for (const entry of audioCacheRef.current.values()) {
-      if (entry.url) {
+      if (entry.data?.objectUrl) {
         try {
-          URL.revokeObjectURL(entry.url);
+          URL.revokeObjectURL(entry.data.objectUrl);
         } catch {
           // Ignore revoke failures.
         }
@@ -305,6 +390,61 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
     activePlayingUrlRef.current = null;
     loadedAudioKeyRef.current = null;
   }, []);
+
+  const ensureStreamPlayer = useCallback((): WebAudioStreamPlayer | null => {
+    if (streamModeDisabledRef.current || !supportsWebAudioStream()) {
+      return null;
+    }
+    if (!streamPlayerRef.current) {
+      streamPlayerRef.current = createWebAudioStreamPlayer({
+        onExternalPause: () => {
+          pauseRef.current();
+        },
+      });
+    }
+    return streamPlayerRef.current;
+  }, []);
+
+  useEffect(() => () => {
+    streamPlayerRef.current?.dispose();
+    streamPlayerRef.current = null;
+  }, []);
+
+  const getSilentWavUrl = useCallback((durationMs: number): string | null => {
+    if (
+      typeof Blob === "undefined"
+      || typeof URL === "undefined"
+      || typeof URL.createObjectURL !== "function"
+    ) {
+      return null;
+    }
+
+    const clampedMs = Math.min(Math.max(20, Math.round(durationMs)), MAX_TTS_PAUSE_MS);
+    const existing = silentWavUrlsRef.current.get(clampedMs);
+    if (existing) return existing;
+
+    try {
+      const blob = new Blob([createSilentWavBytes(clampedMs)], { type: "audio/wav" });
+      const objectUrl = URL.createObjectURL(blob);
+      silentWavUrlsRef.current.set(clampedMs, objectUrl);
+      return objectUrl;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const clearSilentWavUrls = useCallback(() => {
+    for (const url of silentWavUrlsRef.current.values()) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // Ignore revoke failures.
+      }
+    }
+    silentWavUrlsRef.current.clear();
+  }, []);
+
+  useEffect(() => () => clearSilentWavUrls(), [clearSilentWavUrls]);
 
   const ensureAudioElement = useCallback((): HTMLAudioElement | null => {
     if (typeof window === "undefined" || typeof Audio === "undefined") {
@@ -322,17 +462,29 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
     if (audio) {
       audio.onended = null;
       audio.onerror = null;
+      audio.loop = false;
     }
+    playingSilenceGapRef.current = null;
+    playingKeepaliveRef.current = false;
     loadedAudioKeyRef.current = null;
     activePlayingKeyRef.current = null;
     activePlayingUrlRef.current = null;
   }, []);
 
   const stopAudioElement = useCallback(() => {
+    streamPlayerRef.current?.stop();
     const audio = audioRef.current;
-    if (!audio) return;
+    playingSilenceGapRef.current = null;
+    playingKeepaliveRef.current = false;
+    if (!audio) {
+      loadedAudioKeyRef.current = null;
+      activePlayingKeyRef.current = null;
+      activePlayingUrlRef.current = null;
+      return;
+    }
     audio.onended = null;
     audio.onerror = null;
+    audio.loop = false;
     try {
       audio.pause();
       audio.currentTime = 0;
@@ -396,7 +548,7 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
       }
       if (activePlayingUrlRef.current) {
         for (const [key, entry] of cache.entries()) {
-          if (entry.url && entry.url === activePlayingUrlRef.current) {
+          if (entry.data?.objectUrl && entry.data.objectUrl === activePlayingUrlRef.current) {
             combinedProtected.add(key);
           }
         }
@@ -409,9 +561,9 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
       );
       for (const key of keysToEvict) {
         const entry = cache.get(key);
-        if (entry?.url) {
+        if (entry?.data?.objectUrl) {
           try {
-            URL.revokeObjectURL(entry.url);
+            URL.revokeObjectURL(entry.data.objectUrl);
           } catch {
             // Ignore revoke failures.
           }
@@ -422,14 +574,14 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
     [],
   );
 
-  const fetchSentenceAudioUrl = useCallback(
+  const fetchSentenceAudio = useCallback(
     (
       text: string,
       selectedVoiceId: string,
       selectedModel: string,
       selectedSpeed: number,
       serverOverride?: TtsServerConfig,
-    ): Promise<string> => {
+    ): Promise<CachedAudioData> => {
       const activeUrl = (serverOverride?.baseUrl ?? serverUrlRef.current).trim();
       const activeKey = (serverOverride?.apiKey ?? apiKeyRef.current).trim();
 
@@ -456,74 +608,95 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
       const controller = new AbortController();
       inFlightControllersRef.current.set(key, controller);
 
-      const entry: CachedAudioEntry = { promise: Promise.resolve("") };
+      const entry: CachedAudioEntry = {
+        promise: Promise.resolve({ arrayBuffer: new ArrayBuffer(0), mimeType: "audio/mpeg" }),
+      };
       entry.promise = (async () => {
         try {
-          let response: Response;
-
-          if (isLocalTtsBaseUrl(baseUrl)) {
-            const headers: Record<string, string> = {
-              "content-type": "application/json",
-              accept: "audio/mpeg, audio/*;q=0.9",
-            };
-            if (activeKey) {
-              headers.authorization = `Bearer ${activeKey}`;
+          for (let attempt = 0; ; attempt++) {
+            if (controller.signal.aborted) {
+              throw createAbortError();
             }
-            response = await fetch(buildTtsEndpointUrl(baseUrl, "speech"), {
-              method: "POST",
-              headers,
-              body: JSON.stringify({
-                model: selectedModel,
-                voice: selectedVoiceId,
-                input: text,
-                speed: selectedSpeed,
-                response_format: "mp3",
-              }),
-              signal: controller.signal,
-            });
-          } else {
-            response = await fetch("/api/tts/speech", {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({
-                input: text,
-                voice: selectedVoiceId,
-                model: selectedModel,
-                speed: selectedSpeed,
-                server: {
+
+            try {
+              let response: Response;
+
+              if (isLocalTtsBaseUrl(baseUrl)) {
+                const headers: Record<string, string> = {
+                  "content-type": "application/json",
+                  accept: "audio/mpeg, audio/*;q=0.9",
+                };
+                if (activeKey) {
+                  headers.authorization = `Bearer ${activeKey}`;
+                }
+                response = await fetch(buildTtsEndpointUrl(baseUrl, "speech"), {
+                  method: "POST",
+                  headers,
+                  body: JSON.stringify({
+                    model: selectedModel,
+                    voice: selectedVoiceId,
+                    input: text,
+                    speed: selectedSpeed,
+                    response_format: "mp3",
+                  }),
+                  signal: controller.signal,
+                });
+              } else {
+                response = await fetch("/api/tts/speech", {
+                  method: "POST",
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({
+                    input: text,
+                    voice: selectedVoiceId,
+                    model: selectedModel,
+                    speed: selectedSpeed,
+                    server: {
+                      baseUrl,
+                      ...(activeKey ? { apiKey: activeKey } : {}),
+                    },
+                  }),
+                  signal: controller.signal,
+                });
+              }
+
+              if (!response.ok) {
+                const message = await readApiError(
+                  response,
+                  `Read aloud request failed (HTTP ${response.status}).`,
+                );
+                throw new TtsHttpError(message, response.status);
+              }
+
+              const arrayBuffer = await response.arrayBuffer();
+              if (arrayBuffer.byteLength === 0) {
+                throw new TtsHttpError("TTS service returned empty audio.", 502);
+              }
+
+              const mimeType =
+                response.headers.get("content-type")?.split(";")[0]?.trim() || "audio/mpeg";
+              const data: CachedAudioData = { arrayBuffer, mimeType };
+              entry.data = data;
+              evictOldAudioCacheEntries(
+                collectProtectedCacheKeys(
+                  currentIndexRef.current,
                   baseUrl,
-                  ...(activeKey ? { apiKey: activeKey } : {}),
-                },
-              }),
-              signal: controller.signal,
-            });
+                  selectedModel,
+                  selectedVoiceId,
+                  selectedSpeed,
+                ),
+              );
+              return data;
+            } catch (attemptError) {
+              if (controller.signal.aborted || !isRetryableTtsError(attemptError)) {
+                throw attemptError;
+              }
+              const retryDelayMs = getTtsRetryDelayMs(attempt);
+              if (retryDelayMs === null) {
+                throw attemptError;
+              }
+              await delayWithAbort(retryDelayMs, controller.signal);
+            }
           }
-
-          if (!response.ok) {
-            const message = await readApiError(
-              response,
-              `Read aloud request failed (HTTP ${response.status}).`,
-            );
-            throw new Error(message);
-          }
-
-          const blob = await response.blob();
-          if (blob.size === 0) {
-            throw new Error("TTS service returned empty audio.");
-          }
-
-          const objectUrl = URL.createObjectURL(blob);
-          entry.url = objectUrl;
-          evictOldAudioCacheEntries(
-            collectProtectedCacheKeys(
-              currentIndexRef.current,
-              baseUrl,
-              selectedModel,
-              selectedVoiceId,
-              selectedSpeed,
-            ),
-          );
-          return objectUrl;
         } catch (fetchError) {
           if (audioCacheRef.current.get(key) === entry) {
             audioCacheRef.current.delete(key);
@@ -573,6 +746,7 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
             statusRef.current !== "playing"
             && statusRef.current !== "loading"
             && pauseTimerRef.current === null
+            && playingSilenceGapRef.current === null
           ) {
             return;
           }
@@ -581,13 +755,21 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
           if (!targetSentence) return;
 
           try {
-            await fetchSentenceAudioUrl(
+            const data = await fetchSentenceAudio(
               targetSentence.text,
               selectedVoiceId,
               selectedModel,
               selectedSpeed,
               serverOverride,
             );
+            if (prefetchRunIdRef.current !== prefetchRunId) return;
+            if (!data.audioBuffer && streamPlayerRef.current?.isReady()) {
+              try {
+                data.audioBuffer = await streamPlayerRef.current.decodeAudio(data.arrayBuffer);
+              } catch {
+                // Live playback will retry decoding or fall back gracefully.
+              }
+            }
           } catch {
             // Stop prefetching on abort or transient failure; live playback
             // will retry and surface errors if it reaches this sentence.
@@ -596,7 +778,7 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
         }
       })();
     },
-    [fetchSentenceAudioUrl],
+    [fetchSentenceAudio],
   );
 
   const loadVoices = useCallback(
@@ -763,10 +945,12 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
         readonly speed?: number;
         readonly server?: TtsServerConfig;
         readonly continuous?: boolean;
+        readonly transitionDelayMs?: number;
       },
     ) => {
       clearPauseTimer();
       clearLoadingGraceTimer();
+      networkRecoveryIndexRef.current = null;
 
       const activeServerUrl = (overrideSettings?.server?.baseUrl ?? serverUrlRef.current).trim();
       if (!activeServerUrl) {
@@ -794,8 +978,9 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
 
       const clampedIndex = Math.min(Math.max(0, requestedIndex), list.length - 1);
       const sentence = list[clampedIndex];
-      const audio = ensureAudioElement();
-      if (!audio) {
+      const streamPlayer = ensureStreamPlayer();
+      const audio = streamPlayer ? null : ensureAudioElement();
+      if (!streamPlayer && !audio) {
         setStatus("error");
         statusRef.current = "error";
         setError("Audio playback is unavailable in this browser.");
@@ -808,6 +993,8 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
       const normalizedServer = normalizeCustomTtsBaseUrl(activeServerUrl);
       const normalizedBaseUrl = normalizedServer.ok ? normalizedServer.value : activeServerUrl;
       const runId = ++playRunIdRef.current;
+      const startedFetchAt = Date.now();
+      const requestedDelayMs = overrideSettings?.transitionDelayMs ?? 0;
 
       const key = speechCacheKey(
         normalizedBaseUrl,
@@ -829,25 +1016,39 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
       }
       stopPrefetchQueue(activeWindowKeys);
 
-      // On natural sentence-end transitions, detach handlers without emitting a
-      // spurious `pause()` between clips; silence mid-sentence clips on manual jumps.
-      const isNaturalAdvance = Boolean(overrideSettings?.continuous && audio.ended);
-      if (isNaturalAdvance) {
-        detachAudioElement();
-      } else {
-        stopAudioElement();
+      const previousStatus = statusRef.current;
+      const isContinuousKeepaliveEligible = Boolean(
+        overrideSettings?.continuous || previousStatus === "playing",
+      );
+
+      if (streamPlayer) {
+        streamPlayer.holdStreamSilent();
+      } else if (audio) {
+        // On natural sentence-end transitions, detach handlers without emitting a
+        // spurious `pause()` between clips; silence mid-sentence clips on manual jumps.
+        const isNaturalAdvance = Boolean(overrideSettings?.continuous && audio.ended);
+        if (isNaturalAdvance) {
+          detachAudioElement();
+        } else {
+          stopAudioElement();
+        }
       }
 
+      // Unlock the Web Audio MediaStream synchronously inside the user gesture
+      // before any async fetch so iOS Safari and mobile Chrome keep one pinned
+      // audio stream across the entire reading session.
+      const streamUnlockPromise = streamPlayer ? streamPlayer.unlock() : Promise.resolve(false);
+
       const cachedEntry = audioCacheRef.current.get(key);
-      const cachedUrl = cachedEntry?.url;
-      if (cachedEntry && cachedUrl) {
+      const cachedData = cachedEntry?.data;
+      if (cachedEntry && cachedData) {
         audioCacheRef.current.delete(key);
         audioCacheRef.current.set(key, cachedEntry);
       }
 
       const loadingDecision = decideTtsTransitionLoading({
-        previousStatus: statusRef.current,
-        hasCachedAudio: Boolean(cachedUrl),
+        previousStatus,
+        hasCachedAudio: Boolean(cachedData),
         continuousAdvance: Boolean(overrideSettings?.continuous),
       });
 
@@ -870,7 +1071,24 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
 
       void (async () => {
         try {
-          const objectUrl = cachedUrl ?? await fetchSentenceAudioUrl(
+          if (!cachedData && isContinuousKeepaliveEligible && !streamPlayer && audio) {
+            const keepaliveUrl = getSilentWavUrl(TTS_SILENCE_KEEPALIVE_MS);
+            if (keepaliveUrl) {
+              audio.onended = null;
+              audio.onerror = null;
+              audio.loop = true;
+              audio.src = keepaliveUrl;
+              playingKeepaliveRef.current = true;
+              void audio.play().catch(() => {
+                if (playRunIdRef.current === runId && playingKeepaliveRef.current) {
+                  playingKeepaliveRef.current = false;
+                  audio.loop = false;
+                }
+              });
+            }
+          }
+
+          const data = cachedData ?? await fetchSentenceAudio(
             sentence.text,
             activeVoiceId,
             activeModel,
@@ -880,12 +1098,91 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
 
           if (playRunIdRef.current !== runId) return;
 
-          audio.src = objectUrl;
+          const streamUnlocked = await streamUnlockPromise;
+          if (playRunIdRef.current !== runId) return;
+
+          if (streamPlayer && streamUnlocked) {
+            if (!data.audioBuffer) {
+              data.audioBuffer = await streamPlayer.decodeAudio(data.arrayBuffer);
+            }
+            if (playRunIdRef.current !== runId) return;
+
+            const remainingDelayMs = computeRemainingTransitionPauseMs(
+              requestedDelayMs,
+              Date.now() - startedFetchAt,
+            );
+            loadedAudioKeyRef.current = key;
+            activePlayingKeyRef.current = key;
+            activePlayingUrlRef.current = null;
+
+            await streamPlayer.playBuffer(data.audioBuffer, {
+              delayMs: remainingDelayMs,
+              onEnded: () => {
+                if (playRunIdRef.current !== runId) return;
+                const latestList = sentencesRef.current;
+                const nextIndex = clampedIndex + 1;
+
+                if (nextIndex < latestList.length) {
+                  const nextSentence = latestList[nextIndex];
+                  const delayMs = computeTransitionPauseMs(
+                    sentence.paragraphIndex,
+                    nextSentence.paragraphIndex,
+                    sentencePauseMsRef.current,
+                    paragraphPauseMsRef.current,
+                  );
+                  playAtIndex(nextIndex, { continuous: true, transitionDelayMs: delayMs });
+                } else {
+                  clearLoadingGraceTimer();
+                  streamPlayer.stop();
+                  loadedAudioKeyRef.current = null;
+                  activePlayingKeyRef.current = null;
+                  activePlayingUrlRef.current = null;
+                  setStatus("idle");
+                  statusRef.current = "idle";
+                  highlighterRef.current?.clear();
+                }
+              },
+            });
+
+            if (playRunIdRef.current !== runId) return;
+
+            clearLoadingGraceTimer();
+            setStatus("playing");
+            statusRef.current = "playing";
+
+            startPrefetchQueue(
+              clampedIndex,
+              activeVoiceId,
+              activeModel,
+              activeSpeed,
+              overrideSettings?.server,
+            );
+            return;
+          }
+
+          if (streamPlayer && !streamPlayer.isReady()) {
+            streamModeDisabledRef.current = true;
+          }
+
+          const fallbackAudio = audio ?? ensureAudioElement();
+          if (!fallbackAudio) {
+            throw new Error("Audio playback is unavailable in this browser.");
+          }
+
+          const objectUrl = getFallbackObjectUrl(data);
+          if (!objectUrl) {
+            throw new Error("Audio playback is unavailable in this browser.");
+          }
+
+          playingKeepaliveRef.current = false;
+          playingSilenceGapRef.current = null;
+          fallbackAudio.loop = false;
+          fallbackAudio.src = objectUrl;
           loadedAudioKeyRef.current = key;
           activePlayingKeyRef.current = key;
           activePlayingUrlRef.current = objectUrl;
 
-          audio.onended = () => {
+          fallbackAudio.onended = () => {
             if (playRunIdRef.current !== runId) return;
             const latestList = sentencesRef.current;
             const nextIndex = clampedIndex + 1;
@@ -900,41 +1197,67 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
               );
 
               if (delayMs > 0) {
-                clearPauseTimer();
-                pauseTimerRef.current = window.setTimeout(() => {
-                  pauseTimerRef.current = null;
-                  if (playRunIdRef.current !== runId) return;
-                  playAtIndex(nextIndex, { continuous: true });
-                }, delayMs);
+                const scheduleFallbackPauseTimer = () => {
+                  clearPauseTimer();
+                  pauseTimerRef.current = window.setTimeout(() => {
+                    pauseTimerRef.current = null;
+                    if (playRunIdRef.current !== runId) return;
+                    playAtIndex(nextIndex, { continuous: true });
+                  }, delayMs);
+                };
+
+                const silentUrl = getSilentWavUrl(delayMs);
+                if (silentUrl) {
+                  loadedAudioKeyRef.current = null;
+                  activePlayingKeyRef.current = null;
+                  activePlayingUrlRef.current = null;
+                  playingKeepaliveRef.current = false;
+                  playingSilenceGapRef.current = { nextIndex };
+                  fallbackAudio.loop = false;
+                  fallbackAudio.src = silentUrl;
+                  fallbackAudio.onended = () => {
+                    if (playRunIdRef.current !== runId) return;
+                    playingSilenceGapRef.current = null;
+                    playAtIndex(nextIndex, { continuous: true });
+                  };
+                  fallbackAudio.onerror = () => {
+                    if (playRunIdRef.current !== runId) return;
+                    playingSilenceGapRef.current = null;
+                    scheduleFallbackPauseTimer();
+                  };
+                  void fallbackAudio.play().catch(() => {
+                    if (playRunIdRef.current !== runId) return;
+                    playingSilenceGapRef.current = null;
+                    scheduleFallbackPauseTimer();
+                  });
+                } else {
+                  scheduleFallbackPauseTimer();
+                }
               } else {
                 playAtIndex(nextIndex, { continuous: true });
               }
             } else {
               clearLoadingGraceTimer();
-              loadedAudioKeyRef.current = null;
-              activePlayingKeyRef.current = null;
-              activePlayingUrlRef.current = null;
+              detachAudioElement();
               setStatus("idle");
               statusRef.current = "idle";
               highlighterRef.current?.clear();
             }
           };
 
-          audio.onerror = () => {
+          fallbackAudio.onerror = () => {
             if (playRunIdRef.current !== runId) return;
             clearPauseTimer();
             clearLoadingGraceTimer();
-            loadedAudioKeyRef.current = null;
-            activePlayingKeyRef.current = null;
-            activePlayingUrlRef.current = null;
+            stopAudioElement();
             setStatus("error");
             statusRef.current = "error";
             setError("Could not play the synthesized audio.");
           };
 
-          await audio.play();
+          await fallbackAudio.play();
           if (playRunIdRef.current !== runId) {
-            audio.pause();
+            fallbackAudio.pause();
             return;
           }
 
@@ -952,17 +1275,23 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
           );
         } catch (playError) {
           if (playRunIdRef.current !== runId) return;
-          if (playError instanceof Error && playError.name === "AbortError") return;
+          if (playError instanceof Error && playError.name === "AbortError") {
+            if (playingKeepaliveRef.current) {
+              stopAudioElement();
+            }
+            return;
+          }
 
           clearPauseTimer();
           clearLoadingGraceTimer();
-          loadedAudioKeyRef.current = null;
-          activePlayingKeyRef.current = null;
-          activePlayingUrlRef.current = null;
+          stopAudioElement();
           setStatus("error");
           statusRef.current = "error";
 
           const isNetworkError = playError instanceof TypeError;
+          if (isNetworkError) {
+            networkRecoveryIndexRef.current = clampedIndex;
+          }
           setError(
             isNetworkError
               ? "Could not reach the TTS server. Check the server URL, API key, and connection."
@@ -978,7 +1307,9 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
       clearPauseTimer,
       detachAudioElement,
       ensureAudioElement,
-      fetchSentenceAudioUrl,
+      ensureStreamPlayer,
+      fetchSentenceAudio,
+      getSilentWavUrl,
       refreshDocumentSentences,
       startPrefetchQueue,
       stopAudioElement,
@@ -988,6 +1319,7 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
 
   const stop = useCallback(() => {
     playRunIdRef.current += 1;
+    networkRecoveryIndexRef.current = null;
     clearPauseTimer();
     clearLoadingGraceTimer();
     stopPrefetchQueue();
@@ -1001,23 +1333,58 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
   const pause = useCallback(() => {
     // Stop scheduling or continuing speculative prefetches while paused while
     // retaining all already-cached blobs (both upcoming and skip-back history).
+    networkRecoveryIndexRef.current = null;
     clearLoadingGraceTimer();
     stopPrefetchQueue();
 
+    if (streamPlayerRef.current && !streamModeDisabledRef.current) {
+      if (statusRef.current === "playing" && loadedAudioKeyRef.current) {
+        const { hasActiveBuffer } = streamPlayerRef.current.pause();
+        if (hasActiveBuffer) {
+          setStatus("paused");
+          statusRef.current = "paused";
+          return;
+        }
+      }
+
+      if (statusRef.current === "loading" || statusRef.current === "playing") {
+        playRunIdRef.current += 1;
+        streamPlayerRef.current.stop();
+        loadedAudioKeyRef.current = null;
+        activePlayingKeyRef.current = null;
+        setStatus("paused");
+        statusRef.current = "paused";
+        return;
+      }
+      return;
+    }
+
     // If pausing during the silent gap between sentences/paragraphs, advance to
     // the upcoming sentence and pause cleanly before it starts.
-    if (pauseTimerRef.current !== null) {
+    if (pauseTimerRef.current !== null || playingSilenceGapRef.current !== null) {
+      const gapNextIndex = playingSilenceGapRef.current?.nextIndex;
       clearPauseTimer();
       playRunIdRef.current += 1;
-      loadedAudioKeyRef.current = null;
-      activePlayingKeyRef.current = null;
+      stopAudioElement();
       const list = sentencesRef.current;
-      const nextIndex = Math.min(Math.max(0, list.length - 1), currentIndexRef.current + 1);
+      const nextIndex = Math.min(
+        Math.max(0, list.length - 1),
+        gapNextIndex ?? currentIndexRef.current + 1,
+      );
       setCurrentIndex(nextIndex);
       currentIndexRef.current = nextIndex;
       if (list[nextIndex]) {
         highlighterRef.current?.highlight(list[nextIndex], { scroll: true });
       }
+      setStatus("paused");
+      statusRef.current = "paused";
+      return;
+    }
+
+    // Do not treat the looping silent keepalive WAV as resumable speech.
+    if (playingKeepaliveRef.current) {
+      playRunIdRef.current += 1;
+      stopAudioElement();
       setStatus("paused");
       statusRef.current = "paused";
       return;
@@ -1033,16 +1400,20 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
 
     if (statusRef.current === "loading" || statusRef.current === "playing") {
       playRunIdRef.current += 1;
-      loadedAudioKeyRef.current = null;
-      activePlayingKeyRef.current = null;
+      stopAudioElement();
       setStatus("paused");
       statusRef.current = "paused";
     }
-  }, [clearLoadingGraceTimer, clearPauseTimer, stopPrefetchQueue]);
+  }, [clearLoadingGraceTimer, clearPauseTimer, stopAudioElement, stopPrefetchQueue]);
+
+  useEffect(() => {
+    pauseRef.current = pause;
+  }, [pause]);
 
   const play = useCallback(
     (startIndex?: number) => {
       if (!host.document || !host.root) return;
+      networkRecoveryIndexRef.current = null;
 
       if (!serverUrlRef.current.trim()) {
         setStatus("error");
@@ -1089,24 +1460,44 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
 
       if (
         statusRef.current === "paused"
-        && audio
-        && audio.src
         && expectedKey !== null
         && loadedAudioKeyRef.current === expectedKey
       ) {
-        setError(null);
-        highlighterRef.current?.highlight(sentence, { scroll: true });
-        void audio.play().then(
-          () => {
-            setStatus("playing");
-            statusRef.current = "playing";
-            startPrefetchQueue(idx, activeVoiceId, activeModel, activeSpeed);
-          },
-          () => {
-            playAtIndex(idx);
-          },
-        );
-        return;
+        if (streamPlayerRef.current && !streamModeDisabledRef.current) {
+          setError(null);
+          highlighterRef.current?.highlight(sentence, { scroll: true });
+          void streamPlayerRef.current.resume().then(
+            (resumed) => {
+              if (resumed) {
+                setStatus("playing");
+                statusRef.current = "playing";
+                startPrefetchQueue(idx, activeVoiceId, activeModel, activeSpeed);
+              } else {
+                playAtIndex(idx);
+              }
+            },
+            () => {
+              playAtIndex(idx);
+            },
+          );
+          return;
+        }
+
+        if (audio && audio.src) {
+          setError(null);
+          highlighterRef.current?.highlight(sentence, { scroll: true });
+          void audio.play().then(
+            () => {
+              setStatus("playing");
+              statusRef.current = "playing";
+              startPrefetchQueue(idx, activeVoiceId, activeModel, activeSpeed);
+            },
+            () => {
+              playAtIndex(idx);
+            },
+          );
+          return;
+        }
       }
 
       playAtIndex(idx);
@@ -1125,6 +1516,7 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
   const next = useCallback(() => {
     const list = sentencesRef.current;
     if (list.length === 0) return;
+    networkRecoveryIndexRef.current = null;
     clearPauseTimer();
     const target = Math.min(list.length - 1, currentIndexRef.current + 1);
     if (statusRef.current === "playing" || statusRef.current === "loading") {
@@ -1141,6 +1533,7 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
   const previous = useCallback(() => {
     const list = sentencesRef.current;
     if (list.length === 0) return;
+    networkRecoveryIndexRef.current = null;
     clearPauseTimer();
     const target = Math.max(0, currentIndexRef.current - 1);
     if (statusRef.current === "playing" || statusRef.current === "loading") {
@@ -1158,6 +1551,7 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
     (index: number) => {
       const list = sentencesRef.current;
       if (list.length === 0) return;
+      networkRecoveryIndexRef.current = null;
       const target = Math.min(Math.max(0, index), list.length - 1);
       playAtIndex(target);
     },
@@ -1320,6 +1714,7 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
   );
 
   const clearServerConfig = useCallback(() => {
+    networkRecoveryIndexRef.current = null;
     stop();
     clearAudioCache();
     setServerUrlState("");
@@ -1340,6 +1735,7 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
     highlighterRef.current = null;
 
     playRunIdRef.current += 1;
+    networkRecoveryIndexRef.current = null;
     clearPauseTimer();
     clearLoadingGraceTimer();
     stopPrefetchQueue();
@@ -1362,6 +1758,7 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
 
     return () => {
       playRunIdRef.current += 1;
+      networkRecoveryIndexRef.current = null;
       clearPauseTimer();
       clearLoadingGraceTimer();
       stopPrefetchQueue();
@@ -1447,6 +1844,166 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
 
   const available = Boolean(host.document && host.root);
   const configured = Boolean(serverUrl.trim());
+
+  // Keep MediaSession metadata and playbackState in sync with Read Aloud so OSes
+  // promote this tab as an active media player with lock-screen controls.
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator) || !navigator.mediaSession) {
+      return;
+    }
+
+    const mediaSession = navigator.mediaSession;
+    if (!open || status === "idle" || status === "error") {
+      mediaSession.playbackState = "none";
+      if (typeof mediaSession.setPositionState === "function") {
+        try {
+          mediaSession.setPositionState();
+        } catch {
+          // Ignore browsers that reject clearing position state.
+        }
+      }
+      if (!open) {
+        mediaSession.metadata = null;
+      }
+      return;
+    }
+
+    mediaSession.playbackState = status === "paused" ? "paused" : "playing";
+
+    if (typeof MediaMetadata !== "undefined") {
+      const title = host.document?.title?.trim()
+        || (typeof document !== "undefined" ? document.title.trim() : "")
+        || "Read aloud";
+      const artist = formatTtsVoiceName({
+        id: voiceId || DEFAULT_TTS_VOICE_ID,
+        model: model || DEFAULT_TTS_MODEL,
+      });
+      const album = resolveMediaSessionAlbum(host.pageUrl);
+      mediaSession.metadata = new MediaMetadata({ title, artist, album });
+    }
+
+    if (
+      !streamModeDisabledRef.current
+      && streamPlayerRef.current?.isReady()
+      && typeof mediaSession.setPositionState === "function"
+    ) {
+      try {
+        mediaSession.setPositionState({
+          duration: Number.POSITIVE_INFINITY,
+          playbackRate: 1,
+          position: 0,
+        });
+      } catch {
+        // Ignore browsers that reject Infinity duration in setPositionState.
+      }
+    }
+  }, [host.document, host.pageUrl, model, open, status, voiceId]);
+
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator) || !navigator.mediaSession) {
+      return;
+    }
+
+    const mediaSession = navigator.mediaSession;
+    const setHandler = (
+      action: MediaSessionAction,
+      handler: MediaSessionActionHandler | null,
+    ) => {
+      try {
+        mediaSession.setActionHandler(action, handler);
+      } catch {
+        // Ignore unsupported MediaSession actions on older browsers.
+      }
+    };
+
+    const clearHandlers = () => {
+      setHandler("play", null);
+      setHandler("pause", null);
+      setHandler("previoustrack", null);
+      setHandler("nexttrack", null);
+      setHandler("stop", null);
+      mediaSession.playbackState = "none";
+      mediaSession.metadata = null;
+    };
+
+    if (!open || !available) {
+      clearHandlers();
+      return;
+    }
+
+    setHandler("play", () => {
+      play();
+    });
+    setHandler("pause", () => {
+      pause();
+    });
+    setHandler("previoustrack", () => {
+      previous();
+    });
+    setHandler("nexttrack", () => {
+      next();
+    });
+    setHandler("stop", () => {
+      stop();
+    });
+
+    return clearHandlers;
+  }, [available, next, open, pause, play, previous, stop]);
+
+  // Recover stalled prefetch queues or transient background network failures when
+  // connectivity returns or the tab becomes visible again.
+  useEffect(() => {
+    if (!open || typeof window === "undefined" || typeof document === "undefined") {
+      return;
+    }
+
+    const recoverIfNeeded = (forcePrefetchRestart: boolean) => {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        return;
+      }
+
+      if (statusRef.current === "error" && networkRecoveryIndexRef.current !== null) {
+        const recoveryIndex = networkRecoveryIndexRef.current;
+        networkRecoveryIndexRef.current = null;
+        playAtIndex(recoveryIndex, { continuous: true });
+        return;
+      }
+
+      if (
+        statusRef.current === "playing"
+        && sentencesRef.current.length > 0
+        && serverUrlRef.current.trim()
+      ) {
+        if (streamPlayerRef.current?.isReady()) {
+          void streamPlayerRef.current.unlock();
+        }
+        if (forcePrefetchRestart || inFlightControllersRef.current.size === 0) {
+          startPrefetchQueue(
+            currentIndexRef.current,
+            voiceIdRef.current.trim() || DEFAULT_TTS_VOICE_ID,
+            modelRef.current.trim() || DEFAULT_TTS_MODEL,
+            speedRef.current,
+          );
+        }
+      }
+    };
+
+    const onOnline = () => {
+      recoverIfNeeded(true);
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        recoverIfNeeded(false);
+      }
+    };
+
+    window.addEventListener("online", onOnline);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [open, playAtIndex, startPrefetchQueue]);
 
   const sentenceItems = useMemo<readonly ReadAloudSentenceItem[]>(
     () => sentences.map((sentence) => ({
@@ -1564,11 +2121,24 @@ export {
 } from "./dom.ts";
 
 export {
+  createWebAudioStreamPlayer,
+  supportsWebAudioStream,
+  type WebAudioStreamPauseResult,
+  type WebAudioStreamPlayer,
+  type WebAudioStreamPlayerDeps,
+  type WebAudioStreamPlayOptions,
+} from "./audioStream.ts";
+
+export {
   buildTtsEndpointUrl,
   clampTtsPauseMs,
   clampTtsSpeed,
   computeProtectedCacheIndices,
+  computeRemainingTransitionPauseMs,
   computeTransitionPauseMs,
+  computeWebAudioPauseOffsetSec,
+  createMediaSessionAnchorWavBytes,
+  createSilentWavBytes,
   decideTtsTransitionLoading,
   DEFAULT_PARAGRAPH_PAUSE_MS,
   DEFAULT_SENTENCE_PAUSE_MS,
@@ -1577,7 +2147,9 @@ export {
   DEFAULT_TTS_VOICE_ID,
   formatTtsVoiceLabel,
   formatTtsVoiceName,
+  getTtsRetryDelayMs,
   isLocalTtsBaseUrl,
+  isRetryableTtsError,
   MAX_SENTENCE_CHARS,
   MAX_TTS_INPUT_CHARS,
   MAX_TTS_PAUSE_MS,
@@ -1592,11 +2164,15 @@ export {
   selectAudioCacheEvictionKeys,
   splitTextIntoSentences,
   TTS_CONTINUOUS_LOADING_GRACE_MS,
+  TTS_FETCH_RETRY_DELAYS_MS,
   TTS_HISTORY_CACHE_SENTENCES,
   TTS_MAX_AUDIO_CACHE_ENTRIES,
+  TTS_MEDIA_SESSION_ANCHOR_MS,
   TTS_PREFETCH_MAX_CHARS,
   TTS_PREFETCH_MAX_SENTENCES,
   TTS_PREFETCH_MIN_SENTENCES,
+  TTS_SILENCE_KEEPALIVE_MS,
+  TTS_SILENT_WAV_SAMPLE_RATE,
   TTS_SPEED_OPTIONS,
   validateTtsSpeechRequest,
   type TextSentenceSpan,

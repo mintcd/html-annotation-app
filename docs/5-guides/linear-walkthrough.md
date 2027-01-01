@@ -6,7 +6,7 @@ The codebase follows **Functional Core + Runtime Adapters + Frame Plugins** — 
 
 - **`src/core/` (Functional Core):** 100% pure, deterministic functions operating on plain values (zero React, DOM globals, `fetch`, IndexedDB, Cache Storage, `cloudflare:workers`, timers, clocks, or UUIDs).
 - **`src/browser/`, `src/server/`, `src/sync/`, `src/hooks/` (Runtime Adapters):** thin environment-specific adapters executing DOM mutations, Cloudflare D1/R2 queries, sync writes, and React hooks over `src/core/`.
-- **`src/plugins/` (Frame Plugins):** self-contained, headless frame feature plugins (`dark-mode`, `reading-mode`, `href-click`, `paste-html`, `cookie-cleanup`) registered via `FramePluginProvider` and exposing hooks consumed by UI components in `components/`.
+- **`src/plugins/` (Frame Plugins):** self-contained, headless frame feature plugins (`dark-mode`, `reading-mode`, `find-in-page`, `read-aloud`, `href-click`, `paste-html`, `cookie-cleanup`) registered via `FramePluginProvider` and exposing hooks consumed by UI components in `components/`.
 - **`app/`, `components/`, `lib/sync.ts`, `public/sw.js`:** routes, UI overlays, generated sync hooks, and Service Worker.
 
 This guide traces one concrete user journey linearly through the implemented pipeline:
@@ -31,7 +31,7 @@ flowchart LR
     SYNC --> REC
 ```
 
-For behavioral requirements, see the [SRS](../1-requirements/srs.md) and [Use cases](../1-requirements/use-cases.md). For deeper models and trade-offs, see `docs/2-architecture/` and [ADR001](../3-decisions/001-same-origin-frame-proxy.md)–[ADR008](../3-decisions/008-local-sync-recovery-and-d1-budgets.md).
+For behavioral requirements, see the [SRS](../1-requirements/srs.md) and [Use cases](../1-requirements/use-cases.md). For deeper models and trade-offs, see `docs/2-architecture/` and [ADR001](../3-decisions/001-same-origin-frame-proxy.md)–[ADR011](../3-decisions/011-continuous-audio-stream-for-background-tts.md).
 
 ## 1. The running example
 

@@ -15,6 +15,10 @@ export const TTS_PREFETCH_MAX_CHARS = 16384;
 export const TTS_HISTORY_CACHE_SENTENCES = 5;
 export const TTS_MAX_AUDIO_CACHE_ENTRIES = 12;
 export const TTS_CONTINUOUS_LOADING_GRACE_MS = 220;
+export const TTS_FETCH_RETRY_DELAYS_MS = [500, 1500, 3000] as const;
+export const TTS_SILENCE_KEEPALIVE_MS = 1000;
+export const TTS_SILENT_WAV_SAMPLE_RATE = 8000;
+export const TTS_MEDIA_SESSION_ANCHOR_MS = 10_000;
 
 export const TTS_SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 
@@ -659,6 +663,175 @@ export function decideTtsTransitionLoading(options: {
   }
 
   return { immediateStatus: "loading", deferLoadingMs: null };
+}
+
+/**
+ * Generates an in-memory mono 8-bit unsigned PCM silent WAV buffer.
+ * Playing this on the existing gesture-unlocked `<audio>` element bridges
+ * inter-sentence gaps and slow background fetches without dropping OS audio focus.
+ */
+export function createSilentWavBytes(
+  durationMs: number,
+  sampleRate = TTS_SILENT_WAV_SAMPLE_RATE,
+): Uint8Array<ArrayBuffer> {
+  const clampedMs = Number.isFinite(durationMs)
+    ? Math.min(MAX_TTS_PAUSE_MS, Math.max(20, Math.round(durationMs)))
+    : DEFAULT_SENTENCE_PAUSE_MS;
+  const rate = Number.isFinite(sampleRate)
+    ? Math.min(48000, Math.max(8000, Math.round(sampleRate)))
+    : TTS_SILENT_WAV_SAMPLE_RATE;
+
+  const numSamples = Math.max(1, Math.round((rate * clampedMs) / 1000));
+  const buffer = new ArrayBuffer(44 + numSamples);
+  const view = new DataView(buffer);
+  const bytes = new Uint8Array(buffer);
+
+  const writeAscii = (offset: number, value: string) => {
+    for (let i = 0; i < value.length; i++) {
+      bytes[offset + i] = value.charCodeAt(i);
+    }
+  };
+
+  writeAscii(0, "RIFF");
+  view.setUint32(4, 36 + numSamples, true);
+  writeAscii(8, "WAVE");
+  writeAscii(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate, true); // byteRate = sampleRate * 1 * (8 / 8)
+  view.setUint16(32, 1, true); // blockAlign
+  view.setUint16(34, 8, true); // bitsPerSample
+  writeAscii(36, "data");
+  view.setUint32(40, numSamples, true);
+  bytes.fill(0x80, 44); // unsigned 8-bit PCM zero-amplitude silence
+
+  return bytes;
+}
+
+/**
+ * Generates an in-memory mono 16-bit signed PCM near-silent WAV buffer
+ * (alternating +1 / -1 LSB, ~-90.3 dBFS with zero DC offset) used as a
+ * persistent looping `<audio src>` MediaSession anchor (`>= 5 s` duration so
+ * Chrome for Android keeps the OS media controller pinned without flickering).
+ */
+export function createMediaSessionAnchorWavBytes(
+  durationMs = TTS_MEDIA_SESSION_ANCHOR_MS,
+  sampleRate = TTS_SILENT_WAV_SAMPLE_RATE,
+): Uint8Array<ArrayBuffer> {
+  const clampedMs = Number.isFinite(durationMs)
+    ? Math.min(30_000, Math.max(6_000, Math.round(durationMs)))
+    : TTS_MEDIA_SESSION_ANCHOR_MS;
+  const rate = Number.isFinite(sampleRate)
+    ? Math.min(48_000, Math.max(8_000, Math.round(sampleRate)))
+    : TTS_SILENT_WAV_SAMPLE_RATE;
+
+  const numSamples = Math.max(1, Math.round((rate * clampedMs) / 1000));
+  const dataSize = numSamples * 2;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+  const bytes = new Uint8Array(buffer);
+
+  const writeAscii = (offset: number, value: string) => {
+    for (let i = 0; i < value.length; i++) {
+      bytes[offset + i] = value.charCodeAt(i);
+    }
+  };
+
+  writeAscii(0, "RIFF");
+  view.setUint32(4, 36 + dataSize, true);
+  writeAscii(8, "WAVE");
+  writeAscii(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * 2, true); // byteRate = sampleRate * 1 * (16 / 8)
+  view.setUint16(32, 2, true); // blockAlign
+  view.setUint16(34, 16, true); // bitsPerSample
+  writeAscii(36, "data");
+  view.setUint32(40, dataSize, true);
+
+  for (let i = 0; i < numSamples; i++) {
+    view.setInt16(44 + i * 2, i % 2 === 0 ? 1 : -1, true);
+  }
+
+  return bytes;
+}
+
+/**
+ * Determines whether a TTS fetch failure is transient and worth retrying.
+ */
+export function isRetryableTtsError(error: unknown, httpStatus?: number): boolean {
+  if (error instanceof Error && error.name === "AbortError") {
+    return false;
+  }
+
+  const status = typeof httpStatus === "number"
+    ? httpStatus
+    : error
+      && typeof error === "object"
+      && "status" in error
+      && typeof (error as { status?: unknown }).status === "number"
+      ? (error as { status: number }).status
+      : undefined;
+
+  if (status !== undefined) {
+    return status === 408 || status === 429 || (status >= 500 && status <= 599);
+  }
+
+  return error instanceof TypeError;
+}
+
+/**
+ * Returns the backoff delay (in ms) for a zero-based retry attempt index,
+ * or `null` when retries are exhausted or the index is invalid.
+ */
+export function getTtsRetryDelayMs(
+  attemptIndex: number,
+  retryDelays: readonly number[] = TTS_FETCH_RETRY_DELAYS_MS,
+): number | null {
+  if (!Number.isInteger(attemptIndex) || attemptIndex < 0 || attemptIndex >= retryDelays.length) {
+    return null;
+  }
+  return retryDelays[attemptIndex];
+}
+
+/**
+ * Computes how much inter-sentence/paragraph pause remains after accounting for
+ * network fetch or decode time so late uncached transitions resume promptly.
+ */
+export function computeRemainingTransitionPauseMs(
+  targetPauseMs: number,
+  elapsedFetchMs: number,
+): number {
+  const target = Number.isFinite(targetPauseMs) ? Math.max(0, targetPauseMs) : 0;
+  const elapsed = Number.isFinite(elapsedFetchMs) ? Math.max(0, elapsedFetchMs) : 0;
+  return Math.max(0, Math.round(target - elapsed));
+}
+
+/**
+ * Computes the exact playback offset (in seconds) within the current
+ * `AudioBuffer` when pausing a scheduled Web Audio source. Pausing during a
+ * pre-sentence silence gap (`currentTimeSec < scheduledStartSec`) preserves
+ * `baseOffsetSec` (typically `0`) so resume starts cleanly at sentence start.
+ */
+export function computeWebAudioPauseOffsetSec(options: {
+  readonly baseOffsetSec: number;
+  readonly scheduledStartSec: number;
+  readonly currentTimeSec: number;
+  readonly durationSec: number;
+}): number {
+  const duration = Number.isFinite(options.durationSec) ? Math.max(0, options.durationSec) : 0;
+  if (duration <= 0) return 0;
+
+  const base = Number.isFinite(options.baseOffsetSec) ? Math.max(0, options.baseOffsetSec) : 0;
+  const elapsed = Number.isFinite(options.currentTimeSec) && Number.isFinite(options.scheduledStartSec)
+    ? Math.max(0, options.currentTimeSec - options.scheduledStartSec)
+    : 0;
+
+  return Math.min(duration, Math.max(0, base + elapsed));
 }
 
 export function parseServerConfig(raw: unknown): {

@@ -13,6 +13,7 @@ HTML Annotation App ("Annotation Studio" in the UI) is an offline-first Progress
   - [Frame proxy, pasted HTML, and caching model](./2-architecture/3-frame-proxy-and-caching.md) — pure HTML/CSS/URL transforms, `/frame` and `/proxy` shells, middleware fallback, outbound policy vs. fetch I/O, R2 user-scoped pasted HTML, scoped `annotation-frame-v2-*` caches, and 60-second refresh windows.
   - [Synchronization, authentication, and recovery model](./2-architecture/4-sync-auth-and-recovery.md) — `@mintcd/sync-engine@3.0.0` categorical sync, reactive `lib/sync.ts` hooks, atomic page deletion, `AuthSyncProvider` offline recovery selector, fail-closed `authorize.ts`, composable `attachSyncWorker()`, D1 50-call budgets, one-off v2→v3 cutover, and `SyncRecoveryDialog`.
   - [Frontend context and state architecture](./2-architecture/5-frontend-context-architecture.md) — layered provider hierarchy, store-backed slice isolation (`AnnotatorOverlayProvider` & `FramePluginProvider`), sync-status isolation (`useSyncTrigger`, leaf seeders/badges), split workspace data/action/session/palette providers, and placement rules for new client state.
+  - [Read Aloud (TTS) architecture](./2-architecture/6-read-aloud-tts-architecture.md) — sentence extraction, zero-DOM-mutation `CSS.highlights`, local bypass vs. stateless remote CORS proxy, sequential FIFO lookahead queue, 12-entry history-preserving LRU cache, continuous Web Audio `MediaStream` playback, `MediaSession` controls, and transient retry/recovery.
 - **Requirements & use cases:** [SRS](./1-requirements/srs.md) and [Use Cases](./1-requirements/use-cases.md).
 - **Architecture Decision Records (ADRs):**
   - [ADR001 — Serve source pages through a same-origin frame and asset proxy](./3-decisions/001-same-origin-frame-proxy.md)
@@ -24,6 +25,8 @@ HTML Annotation App ("Annotation Studio" in the UI) is an offline-first Progress
   - [ADR007 — One-off cutover from v2 `se_html_annotation_*` tables to v3 `app_*`/`sync_*`](./3-decisions/007-canonical-log-upgrade.md)
   - [ADR008 — Explicit account-scoped local recovery and D1 invocation budgets](./3-decisions/008-local-sync-recovery-and-d1-budgets.md)
   - [ADR009 — Keep DOM highlight spans and optimize the annotation hot path](./3-decisions/009-highlight-rendering-and-responsiveness.md)
+  - [ADR010 — Client-side Read Aloud plugin with BYO TTS proxy, lookahead caching, and flicker-free transitions](./3-decisions/010-read-aloud-tts-pipeline-and-caching.md)
+  - [ADR011 — Continuous Web Audio MediaStream for background TTS playback and steady device controls](./3-decisions/011-continuous-audio-stream-for-background-tts.md)
   - [ADR template](./3-decisions/template.md)
 
 ## Overview
