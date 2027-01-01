@@ -1,3 +1,6 @@
+import { disposeTextIndexCache } from "./dom.ts";
+import { clearResizePreviewHighlight } from "./highlight.ts";
+
 export {
   navigateToFrameFragment,
   sameDocumentFragment,
@@ -40,6 +43,11 @@ export async function prepareFrameDocument(
           1px 0 0 var(--highlight-color, currentColor);
         border-radius: 2px;
       }
+
+      .highlighted-text[data-highlight-resizing="true"] {
+        background-color: transparent !important;
+        box-shadow: none !important;
+      }
     `;
     doc.head.appendChild(style);
   }
@@ -53,6 +61,9 @@ export async function prepareFrameDocument(
     document: doc,
     root,
     title: doc.title.trim(),
-    cleanup: () => undefined,
+    cleanup: () => {
+      clearResizePreviewHighlight(doc);
+      disposeTextIndexCache(doc);
+    },
   };
 }

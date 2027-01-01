@@ -1,6 +1,6 @@
 import {
   buildRangeFromIndexedCharacters,
-  createTextIndex,
+  getCachedTextIndex,
   type TextIndex,
 } from "../../browser/dom.ts";
 import {
@@ -97,7 +97,7 @@ function anchorElementForRange(range: Range): HTMLElement | null {
 
 export function buildDocumentTextIndex(root: HTMLElement): TextIndex | null {
   try {
-    return createTextIndex(root);
+    return getCachedTextIndex(root);
   } catch {
     return null;
   }

@@ -23,6 +23,7 @@ HTML Annotation App ("Annotation Studio" in the UI) is an offline-first Progress
   - [ADR006 — Retain verified account identity for offline replica recovery](./3-decisions/006-verified-account-offline-recovery.md)
   - [ADR007 — One-off cutover from v2 `se_html_annotation_*` tables to v3 `app_*`/`sync_*`](./3-decisions/007-canonical-log-upgrade.md)
   - [ADR008 — Explicit account-scoped local recovery and D1 invocation budgets](./3-decisions/008-local-sync-recovery-and-d1-budgets.md)
+  - [ADR009 — Keep DOM highlight spans and optimize the annotation hot path](./3-decisions/009-highlight-rendering-and-responsiveness.md)
   - [ADR template](./3-decisions/template.md)
 
 ## Overview

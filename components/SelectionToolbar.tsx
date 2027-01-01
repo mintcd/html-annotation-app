@@ -14,7 +14,13 @@ import {
   useOverlayActionsOptional,
   useOverlayContextualOptional,
 } from "./overlay";
-import { cleanHtml, convertRangeToHtml, createTextAnchor, highlightRange } from "@/src/browser";
+import {
+  cleanHtml,
+  convertRangeToHtml,
+  createTextAnchor,
+  getCachedTextIndex,
+  highlightRange,
+} from "@/src/browser";
 
 export default function SelectionToolbar() {
   const { currentHighlightColor } = useHighlightPalette();
@@ -150,26 +156,13 @@ export function useAnnotationSelection(menuRef: React.RefObject<HTMLElement | nu
   }, [session.document, session.ready, isMobile, handlePointerUp, handlePointerDown, debouncedFinalize, handleSelectionChanging]);
 
 
-  async function createHighlight() {
+  function createHighlight() {
     if (!range) return;
     const contentRoot = session.root;
     if (!contentRoot || !rangeInsideRoot(range, contentRoot)) {
       updateRange(null);
       return;
     }
-
-    const { html } = cleanHtml(convertRangeToHtml(range));
-    // Capture a durable anchor before highlightRange splits and wraps text
-    // nodes. This makes the first reload use the fast position path.
-    const position = createTextAnchor(contentRoot, range);
-    if (!position) {
-      updateRange(null);
-      return;
-    }
-
-    // Range#toString() can include MathJax's visual, assistive, and TeX source
-    // text. Use the anchor's canonical, single-representation quote.
-    const text = position.exact;
 
     const iframeDoc = session.document;
     const startEl =
@@ -184,25 +177,49 @@ export function useAnnotationSelection(menuRef: React.RefObject<HTMLElement | nu
       return;
     }
 
-    // Hide the live selection to avoid flicker while mutating DOM.
-    const iframeWin = session.frame?.contentWindow;
-    const sel = (iframeWin ?? window).getSelection();
-    if (sel) sel.removeAllRanges();
-
-    const annotation = await addAnnotation({
-      text,
-      html,
-      color: currentHighlightColorId,
-      position,
-    }).catch(() => null);
-    if (!annotation) {
+    const { html } = cleanHtml(convertRangeToHtml(range));
+    // Capture a durable anchor from the warm cached TextIndex before
+    // highlightRange splits and wraps text nodes.
+    const position = createTextAnchor(contentRoot, range, getCachedTextIndex(contentRoot));
+    if (!position) {
       updateRange(null);
       return;
     }
 
-    highlightRange(range, resolveColorHex(annotation.color), annotation.id);
+    // Range#toString() can include MathJax's visual, assistive, and TeX source
+    // text. Use the anchor's canonical, single-representation quote.
+    const text = position.exact;
+    const id = crypto.randomUUID();
+    const colorId = currentHighlightColorId;
+    const optimisticHex = resolveColorHex(colorId);
+
+    // Clear the live selection and paint the highlight synchronously before
+    // awaiting IndexedDB persistence (ADR009) so there is zero blank flash.
+    const iframeWin = session.frame?.contentWindow;
+    const sel = (iframeWin ?? window).getSelection();
+    if (sel) sel.removeAllRanges();
+
+    highlightRange(range, optimisticHex, id);
     updateRange(null);
-  };
+
+    void addAnnotation({
+      id,
+      text,
+      html,
+      color: colorId,
+      position,
+    }).then(
+      (annotation) => {
+        const persistedHex = resolveColorHex(annotation.color);
+        if (persistedHex !== optimisticHex) {
+          session.updateHighlightColor(id, persistedHex);
+        }
+      },
+      () => {
+        session.removeHighlight(id);
+      },
+    );
+  }
 
   return { range: visibleRange, createHighlight };
 }

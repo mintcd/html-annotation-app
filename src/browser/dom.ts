@@ -396,13 +396,343 @@ type IndexedCharacter = {
   startOffset: number;
   endNode: Text;
   endOffset: number;
+  synthetic?: boolean;
+};
+
+export type TextNodeIndexSpan = {
+  startIndex: number;
+  endIndex: number;
 };
 
 export type TextIndex = {
   root: HTMLElement;
   text: string;
   characters: IndexedCharacter[];
+  nodeSpans: Map<Text, TextNodeIndexSpan>;
 };
+
+export type TextSplitPiece = {
+  readonly start: number;
+  readonly end: number;
+  readonly node: Text;
+};
+
+export type TextMergeTarget = {
+  readonly target: Text;
+  readonly offset: number;
+};
+
+const TEXT_INDEX_MUTATION_ATTRIBUTES = [
+  'class',
+  'style',
+  'hidden',
+  'aria-hidden',
+  'data-mathml',
+  'open',
+];
+const TEXT_INDEX_MUTATION_ATTRIBUTE_SET = new Set(TEXT_INDEX_MUTATION_ATTRIBUTES);
+const ANNOTATOR_CACHE_IGNORED_SELECTOR = [
+  '#annotation-highlight-styles',
+  '#annotation-resize-preview-styles',
+  '#annotation-read-aloud-styles',
+  '#annotation-find-in-page-styles',
+  'span.highlighted-text[data-highlight-id]',
+].join(',');
+
+type CachedTextIndexEntry = {
+  root: HTMLElement;
+  index: TextIndex | null;
+  observer: MutationObserver | null;
+  mutationDepth: number;
+};
+
+const textIndexCacheByDocument = new WeakMap<Document, CachedTextIndexEntry>();
+
+function recordNodeRef(
+  nodeSpans: Map<Text, TextNodeIndexSpan>,
+  node: Text,
+  index: number,
+): void {
+  const span = nodeSpans.get(node);
+  if (!span) {
+    nodeSpans.set(node, { startIndex: index, endIndex: index });
+  } else {
+    if (index < span.startIndex) span.startIndex = index;
+    if (index > span.endIndex) span.endIndex = index;
+  }
+}
+
+function isAnnotatorIgnoredElement(node: Node | null): boolean {
+  if (!node) return false;
+  const el = node.nodeType === 1 ? (node as Element) : node.parentElement;
+  if (!el || typeof el.matches !== 'function') return false;
+  try {
+    return el.matches(ANNOTATOR_CACHE_IGNORED_SELECTOR);
+  } catch {
+    return false;
+  }
+}
+
+function isCacheInvalidatingMutation(mutation: MutationRecord): boolean {
+  if (mutation.type === 'attributes') {
+    const attr = mutation.attributeName;
+    if (!attr || !TEXT_INDEX_MUTATION_ATTRIBUTE_SET.has(attr)) return false;
+    if (isAnnotatorIgnoredElement(mutation.target)) return false;
+    return true;
+  }
+
+  if (mutation.type === 'characterData') {
+    return !isAnnotatorIgnoredElement(mutation.target);
+  }
+
+  if (mutation.type === 'childList') {
+    const nodes = [
+      ...Array.from(mutation.addedNodes),
+      ...Array.from(mutation.removedNodes),
+    ];
+    if (nodes.length === 0) return false;
+    return nodes.some((node) => !isAnnotatorIgnoredElement(node));
+  }
+
+  return false;
+}
+
+function createIndexCacheObserver(
+  root: HTMLElement,
+  entry: CachedTextIndexEntry,
+): MutationObserver | null {
+  const ObserverCtor = root.ownerDocument?.defaultView?.MutationObserver
+    ?? (typeof MutationObserver !== 'undefined' ? MutationObserver : undefined);
+  if (!ObserverCtor) return null;
+
+  try {
+    const observer = new ObserverCtor((mutations) => {
+      if (entry.mutationDepth > 0) return;
+      if (mutations.some(isCacheInvalidatingMutation)) {
+        entry.index = null;
+      }
+    });
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: TEXT_INDEX_MUTATION_ATTRIBUTES,
+    });
+    return observer;
+  } catch {
+    return null;
+  }
+}
+
+function flushPendingMutations(entry: CachedTextIndexEntry): void {
+  if (!entry.observer) return;
+  const pending = entry.observer.takeRecords();
+  if (pending.some(isCacheInvalidatingMutation)) {
+    entry.index = null;
+  }
+}
+
+/**
+ * Return a cached `TextIndex` for `root`, transparently rebuilding only if the
+ * document has changed outside annotator-managed mutations.
+ *
+ * Uses `observer.takeRecords()` synchronously before returning a cached entry
+ * so even same-turn DOM edits invalidate the cache before any microtask runs.
+ */
+export function getCachedTextIndex(root: HTMLElement): TextIndex {
+  const doc = root.ownerDocument;
+  if (!doc || !root.isConnected) {
+    return createTextIndex(root);
+  }
+
+  let entry = textIndexCacheByDocument.get(doc);
+  if (entry && entry.root === root) {
+    if (entry.index) {
+      flushPendingMutations(entry);
+      if (entry.index) return entry.index;
+    }
+    const fresh = createTextIndex(root);
+    if (entry.observer) {
+      entry.observer.takeRecords();
+      entry.index = fresh;
+    } else {
+      entry.observer = createIndexCacheObserver(root, entry);
+      if (entry.observer) entry.index = fresh;
+    }
+    return fresh;
+  }
+
+  if (entry) {
+    entry.observer?.disconnect();
+    textIndexCacheByDocument.delete(doc);
+  }
+
+  const fresh = createTextIndex(root);
+  entry = {
+    root,
+    index: null,
+    observer: null,
+    mutationDepth: 0,
+  };
+  const observer = createIndexCacheObserver(root, entry);
+  if (observer) {
+    entry.observer = observer;
+    entry.index = fresh;
+    textIndexCacheByDocument.set(doc, entry);
+  }
+  return fresh;
+}
+
+export function invalidateTextIndex(target: HTMLElement | Document | null | undefined): void {
+  if (!target) return;
+  const doc = 'ownerDocument' in target && target.ownerDocument
+    ? target.ownerDocument
+    : (target as Document);
+  const entry = textIndexCacheByDocument.get(doc);
+  if (!entry) return;
+  entry.observer?.takeRecords();
+  entry.index = null;
+}
+
+export function disposeTextIndexCache(target: HTMLElement | Document | null | undefined): void {
+  if (!target) return;
+  const doc = 'ownerDocument' in target && target.ownerDocument
+    ? target.ownerDocument
+    : (target as Document);
+  const entry = textIndexCacheByDocument.get(doc);
+  if (!entry) return;
+  entry.observer?.disconnect();
+  textIndexCacheByDocument.delete(doc);
+}
+
+/**
+ * Run an annotator-owned DOM mutation (`highlightRangesBatch`, `removeHighlight`)
+ * without triggering false cache invalidation on `TextIndex`, while still
+ * honoring any external DOM mutations that occurred right beforehand.
+ */
+export function withAnnotatorMutation<T>(
+  doc: Document | null | undefined,
+  fn: (cachedIndex: TextIndex | null) => T,
+): T {
+  const entry = doc ? textIndexCacheByDocument.get(doc) : undefined;
+  if (!entry) return fn(null);
+
+  if (entry.mutationDepth === 0) {
+    flushPendingMutations(entry);
+  }
+
+  entry.mutationDepth += 1;
+  try {
+    return fn(entry.index);
+  } finally {
+    entry.mutationDepth -= 1;
+    if (entry.mutationDepth === 0) {
+      entry.observer?.takeRecords();
+    }
+  }
+}
+
+function mapOffsetInPieces(
+  pieces: readonly TextSplitPiece[],
+  offset: number,
+  useEndRule: boolean,
+): { node: Text; offset: number } {
+  if (useEndRule) {
+    if (offset <= 0) {
+      return { node: pieces[0].node, offset: 0 };
+    }
+    for (let i = 0; i < pieces.length; i++) {
+      const piece = pieces[i];
+      if (offset > piece.start && offset <= piece.end) {
+        return { node: piece.node, offset: offset - piece.start };
+      }
+    }
+    const last = pieces[pieces.length - 1];
+    return { node: last.node, offset: last.end - last.start };
+  }
+
+  for (let i = 0; i < pieces.length; i++) {
+    const piece = pieces[i];
+    if (offset >= piece.start && offset < piece.end) {
+      return { node: piece.node, offset: offset - piece.start };
+    }
+  }
+  const last = pieces[pieces.length - 1];
+  return { node: last.node, offset: last.end - last.start };
+}
+
+/**
+ * Update a cached `TextIndex` in-place after `Text.splitText()` splits one or
+ * more text nodes into disjoint atomic pieces. Preserves `index.text` and exact
+ * character boundaries in O(affected text node length).
+ */
+export function patchTextIndexForSplits(
+  index: TextIndex,
+  piecesByOriginalText: ReadonlyMap<Text, readonly TextSplitPiece[]>,
+): void {
+  const maxCharIndex = index.characters.length - 1;
+  if (maxCharIndex < 0) return;
+
+  for (const [originalNode, pieces] of piecesByOriginalText) {
+    if (pieces.length <= 1) continue;
+    const span = index.nodeSpans.get(originalNode);
+    if (!span) continue;
+
+    index.nodeSpans.delete(originalNode);
+    const end = Math.min(span.endIndex, maxCharIndex);
+
+    for (let i = span.startIndex; i <= end; i++) {
+      const ch = index.characters[i];
+      if (ch.startNode === originalNode) {
+        const mapped = mapOffsetInPieces(pieces, ch.startOffset, Boolean(ch.synthetic));
+        ch.startNode = mapped.node;
+        ch.startOffset = mapped.offset;
+        recordNodeRef(index.nodeSpans, mapped.node, i);
+      }
+      if (ch.endNode === originalNode) {
+        const mapped = mapOffsetInPieces(pieces, ch.endOffset, !ch.synthetic);
+        ch.endNode = mapped.node;
+        ch.endOffset = mapped.offset;
+        recordNodeRef(index.nodeSpans, mapped.node, i);
+      }
+    }
+  }
+}
+
+/**
+ * Update a cached `TextIndex` in-place after adjacent sibling `Text` nodes are
+ * concatenated into their preceding sibling `Text` node during highlight removal.
+ */
+export function patchTextIndexForMerges(
+  index: TextIndex,
+  merges: ReadonlyMap<Text, TextMergeTarget>,
+): void {
+  const maxCharIndex = index.characters.length - 1;
+  if (maxCharIndex < 0 || merges.size === 0) return;
+
+  for (const [removedNode, { target, offset }] of merges) {
+    const span = index.nodeSpans.get(removedNode);
+    if (!span) continue;
+
+    index.nodeSpans.delete(removedNode);
+    const end = Math.min(span.endIndex, maxCharIndex);
+
+    for (let i = span.startIndex; i <= end; i++) {
+      const ch = index.characters[i];
+      if (ch.startNode === removedNode) {
+        ch.startNode = target;
+        ch.startOffset += offset;
+        recordNodeRef(index.nodeSpans, target, i);
+      }
+      if (ch.endNode === removedNode) {
+        ch.endNode = target;
+        ch.endOffset += offset;
+        recordNodeRef(index.nodeSpans, target, i);
+      }
+    }
+  }
+}
 
 function getGraphemeSegments(value: string): Array<{ segment: string; index: number }> {
   if (GRAPHEME_SEGMENTER) {
@@ -439,6 +769,7 @@ function isDecorativeMathVinculum(node: Text, inMsqrt: boolean): boolean {
 function appendTextNodeToIndex(
   node: Text,
   characters: IndexedCharacter[],
+  nodeSpans: Map<Text, TextNodeIndexSpan>,
   pendingBlockBreak: { value: boolean },
 ): void {
   const value = node.nodeValue ?? '';
@@ -450,7 +781,9 @@ function appendTextNodeToIndex(
     if (previous.char === ' ') {
       previous.endNode = node;
       previous.endOffset = endOffset;
+      recordNodeRef(nodeSpans, node, characters.length - 1);
     } else {
+      const idx = characters.length;
       characters.push({
         char: ' ',
         startNode: node,
@@ -458,6 +791,7 @@ function appendTextNodeToIndex(
         endNode: node,
         endOffset,
       });
+      recordNodeRef(nodeSpans, node, idx);
     }
     pendingBlockBreak.value = false;
   };
@@ -469,17 +803,22 @@ function appendTextNodeToIndex(
         // Synthetic zero-width block boundary space spans from the previous
         // character's end to the next character's start so selections ending
         // before or starting after the boundary stay exact.
+        const synthIdx = characters.length;
         characters.push({
           char: ' ',
           startNode: previous.endNode,
           startOffset: previous.endOffset,
           endNode: node,
           endOffset: startOffset,
+          synthetic: true,
         });
+        recordNodeRef(nodeSpans, previous.endNode, synthIdx);
+        recordNodeRef(nodeSpans, node, synthIdx);
       }
       pendingBlockBreak.value = false;
     }
 
+    const idx = characters.length;
     characters.push({
       char,
       startNode: node,
@@ -487,6 +826,7 @@ function appendTextNodeToIndex(
       endNode: node,
       endOffset,
     });
+    recordNodeRef(nodeSpans, node, idx);
   };
 
   // Fast path: pure ASCII without invisible characters needs no grapheme
@@ -550,6 +890,7 @@ function isIndexableTextNodeFallback(
 
 export function createTextIndex(root: HTMLElement): TextIndex {
   const characters: IndexedCharacter[] = [];
+  const nodeSpans = new Map<Text, TextNodeIndexSpan>();
   const pendingBlockBreak = { value: false };
 
   if (root.childNodes) {
@@ -558,7 +899,7 @@ export function createTextIndex(root: HTMLElement): TextIndex {
       if (nodeType === 3) {
         const textNode = node as Text;
         if (!isDecorativeMathVinculum(textNode, inMsqrt)) {
-          appendTextNodeToIndex(textNode, characters, pendingBlockBreak);
+          appendTextNodeToIndex(textNode, characters, nodeSpans, pendingBlockBreak);
         }
         return;
       }
@@ -631,11 +972,23 @@ export function createTextIndex(root: HTMLElement): TextIndex {
     );
 
     for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
-      appendTextNodeToIndex(node, characters, pendingBlockBreak);
+      appendTextNodeToIndex(node, characters, nodeSpans, pendingBlockBreak);
     }
   }
 
-  if (characters[characters.length - 1]?.char === ' ') characters.pop();
+  if (characters[characters.length - 1]?.char === ' ') {
+    const poppedIdx = characters.length - 1;
+    const popped = characters.pop()!;
+    for (const refNode of [popped.startNode, popped.endNode]) {
+      const span = nodeSpans.get(refNode);
+      if (!span) continue;
+      if (span.startIndex >= poppedIdx) {
+        nodeSpans.delete(refNode);
+      } else if (span.endIndex >= poppedIdx) {
+        span.endIndex = poppedIdx - 1;
+      }
+    }
+  }
   if (characters.length === 0) throw new Error('No visible text found in the document');
 
   const charParts = new Array<string>(characters.length);
@@ -647,6 +1000,7 @@ export function createTextIndex(root: HTMLElement): TextIndex {
     root,
     text: charParts.join(''),
     characters,
+    nodeSpans,
   };
 }
 
@@ -684,7 +1038,7 @@ function anchorAt(index: TextIndex, start: number, end: number): TextAnchor {
 export function createTextAnchor(
   root: HTMLElement,
   range: Range,
-  index: TextIndex = createTextIndex(root),
+  index: TextIndex = getCachedTextIndex(root),
 ): TextAnchor | null {
   const { characters } = index;
   const length = characters.length;
@@ -744,7 +1098,7 @@ export function createTextAnchor(
 export function getRange(
   root: HTMLElement,
   position: TextAnchor,
-  index: TextIndex = createTextIndex(root),
+  index: TextIndex = getCachedTextIndex(root),
 ): {
   range: Range;
   resolvedPosition?: TextAnchor;

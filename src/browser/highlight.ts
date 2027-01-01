@@ -1,4 +1,13 @@
-import { createTextIndex, getRange, collectLeafWrapTargets } from "./dom.ts";
+import {
+  collectLeafWrapTargets,
+  getCachedTextIndex,
+  getRange,
+  patchTextIndexForMerges,
+  patchTextIndexForSplits,
+  withAnnotatorMutation,
+  type TextMergeTarget,
+  type TextSplitPiece,
+} from "./dom.ts";
 
 export type HighlightBatchItem = {
   readonly range: Range;
@@ -74,9 +83,9 @@ export function highlightAnnotations(
   const logFailures = options.logFailures ?? true;
   const resolveColor = options.resolveColor ?? ((color: string) => color || "#ffff00");
 
-  let textIndex: ReturnType<typeof createTextIndex>;
+  let textIndex: ReturnType<typeof getCachedTextIndex>;
   try {
-    textIndex = createTextIndex(root);
+    textIndex = getCachedTextIndex(root);
   } catch (error) {
     if (logFailures) {
       annotations.forEach((ann) => {
@@ -194,54 +203,105 @@ export function highlightRangesBatch(items: readonly HighlightBatchItem[]): void
     }
   }
 
-  // Split each affected Text node once right-to-left into disjoint atomic pieces.
-  type TextPiece = { start: number; end: number; node: Text };
-  const piecesByOriginalText = new Map<Text, TextPiece[]>();
+  const doc = items[0].range.startContainer.ownerDocument;
+  withAnnotatorMutation(doc, (cachedIndex) => {
+    // Split each affected Text node once right-to-left into disjoint atomic pieces.
+    const piecesByOriginalText = new Map<Text, TextSplitPiece[]>();
 
-  for (const [textNode, cutSet] of cutsByTextNode) {
-    const cuts = Array.from(cutSet)
-      .filter((offset) => offset >= 0 && offset <= textNode.length)
-      .sort((a, b) => a - b);
+    for (const [textNode, cutSet] of cutsByTextNode) {
+      const cuts = Array.from(cutSet)
+        .filter((offset) => offset >= 0 && offset <= textNode.length)
+        .sort((a, b) => a - b);
 
-    const pieces = new Array<TextPiece>(Math.max(0, cuts.length - 1));
-    const remainder = textNode;
-    for (let i = cuts.length - 2; i >= 0; i--) {
-      const start = cuts[i];
-      const end = cuts[i + 1];
-      if (start > 0) {
-        const right = remainder.splitText(start);
-        pieces[i] = { start, end, node: right };
-      } else {
-        pieces[i] = { start, end, node: remainder };
-      }
-    }
-    piecesByOriginalText.set(textNode, pieces);
-  }
-
-  // Wrap every annotation's exact atomic pieces directly.
-  for (const { item, targets } of perItemTargets) {
-    for (const target of targets) {
-      if (target.kind === 'element') {
-        wrapSingleNode(target.node, item.color, item.id);
+      if (cuts.length <= 2) {
+        piecesByOriginalText.set(textNode, [
+          { start: 0, end: textNode.length, node: textNode },
+        ]);
         continue;
       }
 
-      const pieces = piecesByOriginalText.get(target.node);
-      if (!pieces) continue;
-      for (const piece of pieces) {
-        if (piece.end <= target.startOffset) continue;
-        if (piece.start >= target.endOffset) break;
-        if ((piece.node.nodeValue ?? '').trim().length === 0) continue;
-        wrapSingleNode(piece.node, item.color, item.id);
+      const pieces = new Array<TextSplitPiece>(cuts.length - 1);
+      const remainder = textNode;
+      for (let i = cuts.length - 2; i >= 0; i--) {
+        const start = cuts[i];
+        const end = cuts[i + 1];
+        if (start > 0) {
+          const right = remainder.splitText(start);
+          pieces[i] = { start, end, node: right };
+        } else {
+          pieces[i] = { start, end, node: remainder };
+        }
+      }
+      piecesByOriginalText.set(textNode, pieces);
+    }
+
+    if (cachedIndex) {
+      patchTextIndexForSplits(cachedIndex, piecesByOriginalText);
+    }
+
+    // Wrap every annotation's exact atomic pieces directly.
+    for (const { item, targets } of perItemTargets) {
+      for (const target of targets) {
+        if (target.kind === 'element') {
+          wrapSingleNode(target.node, item.color, item.id);
+          continue;
+        }
+
+        const pieces = piecesByOriginalText.get(target.node);
+        if (!pieces) continue;
+        for (const piece of pieces) {
+          if (piece.end <= target.startOffset) continue;
+          if (piece.start >= target.endOffset) break;
+          if ((piece.node.nodeValue ?? '').trim().length === 0) continue;
+          wrapSingleNode(piece.node, item.color, item.id);
+        }
       }
     }
-  }
+  });
 }
 
 export function highlightRange(range: Range, color: string = '#ffff00', id?: string): string {
   const highlightId = id || Date.now().toString();
   highlightRangesBatch([{ range, color, id: highlightId }]);
   return highlightId;
+}
+
+function mergeAdjacentTextNodes(
+  parent: Node,
+  merges: Map<Text, TextMergeTarget>,
+): void {
+  let child = parent.firstChild;
+  while (child) {
+    const next = child.nextSibling;
+    if (child.nodeType !== 3) {
+      child = next;
+      continue;
+    }
+
+    const textNode = child as Text;
+    if ((textNode.nodeValue ?? '').length === 0) {
+      parent.removeChild(textNode);
+      child = next;
+      continue;
+    }
+
+    let offset = textNode.length;
+    let sibling = textNode.nextSibling;
+    while (sibling && sibling.nodeType === 3) {
+      const nextSibling = sibling.nextSibling;
+      const mergedText = sibling as Text;
+      const data = mergedText.nodeValue ?? '';
+      if (data.length > 0) {
+        merges.set(mergedText, { target: textNode, offset });
+        textNode.appendData(data);
+        offset += data.length;
+      }
+      parent.removeChild(mergedText);
+      sibling = nextSibling;
+    }
+
+    child = sibling;
+  }
 }
 
 export function removeHighlight(container: HTMLElement, id: string): void {
@@ -251,24 +311,134 @@ export function removeHighlight(container: HTMLElement, id: string): void {
   const spans = container.querySelectorAll<HTMLSpanElement>(
     `span.highlighted-text[data-highlight-id="${escaped}"]`,
   );
+  if (spans.length === 0) return;
 
-  const affectedParents = new Set<Node>();
+  withAnnotatorMutation(container.ownerDocument, (cachedIndex) => {
+    const affectedParents = new Set<Node>();
 
-  spans.forEach((span) => {
-    const parent = span.parentNode;
-    if (!parent) return;
+    spans.forEach((span) => {
+      const parent = span.parentNode;
+      if (!parent) return;
 
-    affectedParents.add(parent);
+      affectedParents.add(parent);
 
-    // Unwrap span → put back its contents (text nodes or elements)
-    while (span.firstChild) {
-      parent.insertBefore(span.firstChild, span);
+      // Unwrap span → put back its contents (text nodes or elements)
+      while (span.firstChild) {
+        parent.insertBefore(span.firstChild, span);
+      }
+      parent.removeChild(span);
+    });
+
+    // Repeated resize/delete cycles otherwise leave a growing number of
+    // adjacent text nodes. Merge contiguous sibling Text nodes explicitly so
+    // any cached TextIndex can be patched in-place without a full re-index.
+    const merges = new Map<Text, TextMergeTarget>();
+    affectedParents.forEach((parent) => {
+      if (parent.isConnected || parent === container) {
+        mergeAdjacentTextNodes(parent, merges);
+      }
+    });
+
+    if (cachedIndex && merges.size > 0) {
+      patchTextIndexForMerges(cachedIndex, merges);
     }
-    parent.removeChild(span);
   });
+}
 
-  // Repeated resize/delete cycles otherwise leave a growing number of
-  // adjacent text nodes. Normalizing once per affected parent keeps later
-  // range lookup and caret movement inexpensive.
-  affectedParents.forEach((parent) => parent.normalize());
+export const RESIZE_PREVIEW_HIGHLIGHT_NAME = "annotation-resize-preview";
+export const RESIZE_PREVIEW_STYLE_ID = "annotation-resize-preview-styles";
+
+type CssHighlightRegistryLike = {
+  set(name: string, highlight: unknown): void;
+  delete(name: string): boolean;
+};
+
+type HighlightCtorLike = new (...ranges: AbstractRange[]) => unknown;
+
+type WindowWithCustomHighlights = Window & {
+  CSS?: { highlights?: CssHighlightRegistryLike };
+  Highlight?: HighlightCtorLike;
+};
+
+function getCustomHighlightApi(doc: Document): {
+  registry: CssHighlightRegistryLike;
+  HighlightCtor: HighlightCtorLike;
+} | null {
+  const win = doc.defaultView as WindowWithCustomHighlights | null;
+  const registry = win?.CSS?.highlights;
+  const HighlightCtor = win?.Highlight;
+  if (registry && typeof registry.set === "function" && typeof HighlightCtor === "function") {
+    return { registry, HighlightCtor };
+  }
+  return null;
+}
+
+export function setHighlightResizingState(
+  doc: Document,
+  id: string,
+  resizing: boolean,
+): void {
+  const escaped = doc.defaultView?.CSS?.escape
+    ? doc.defaultView.CSS.escape(id)
+    : id.replace(/["\\]/g, "\\$&");
+  const spans = doc.querySelectorAll<HTMLSpanElement>(
+    `span.highlighted-text[data-highlight-id="${escaped}"]`,
+  );
+  spans.forEach((span) => {
+    if (resizing) {
+      span.dataset.highlightResizing = "true";
+    } else {
+      delete span.dataset.highlightResizing;
+    }
+  });
+}
+
+/**
+ * Paint a live zero-DOM-mutation preview during highlight resize via the CSS
+ * Custom Highlight API so mobile OS selection handles (`selectionchange`) and
+ * desktop drags update in O(1) without splitting text nodes.
+ */
+export function setResizePreviewHighlight(
+  doc: Document,
+  range: Range,
+  color: string,
+): boolean {
+  const api = getCustomHighlightApi(doc);
+  if (!api) return false;
+
+  try {
+    const safeColor = color.replace(/[;{}<>]/g, "").trim() || "#ffff00";
+    let style = doc.getElementById(RESIZE_PREVIEW_STYLE_ID) as HTMLStyleElement | null;
+    if (!style) {
+      const parent = doc.head ?? doc.documentElement;
+      if (parent) {
+        style = doc.createElement("style");
+        style.id = RESIZE_PREVIEW_STYLE_ID;
+        parent.appendChild(style);
+      }
+    }
+    if (style && style.dataset.previewColor !== safeColor) {
+      style.dataset.previewColor = safeColor;
+      style.textContent = `
+        ::highlight(${RESIZE_PREVIEW_HIGHLIGHT_NAME}) {
+          background-color: ${safeColor};
+        }
+      `;
+    }
+
+    api.registry.set(RESIZE_PREVIEW_HIGHLIGHT_NAME, new api.HighlightCtor(range));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function clearResizePreviewHighlight(doc: Document | null | undefined): void {
+  if (!doc) return;
+  try {
+    const api = getCustomHighlightApi(doc);
+    api?.registry.delete(RESIZE_PREVIEW_HIGHLIGHT_NAME);
+  } catch {
+    // Ignore cleanup errors on detached iframes.
+  }
 }

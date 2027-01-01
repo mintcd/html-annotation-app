@@ -45,6 +45,7 @@ export type AnnotationRecords = {
 
 export type AnnotationActions = {
   readonly addAnnotation: (payload: {
+    id?: string;
     text: string;
     html: string;
     color: string;
@@ -172,16 +173,18 @@ export function AnnotationDataProvider({
 
   const addAnnotation = useCallback(
     async (payload: {
+      id?: string;
       text: string;
       html: string;
       color: string;
       position: TextAnchor;
     }): Promise<Annotation> => {
-      const { text, html, color, position } = payload;
+      const { id, text, html, color, position } = payload;
       const now = syncTimestamp();
 
       try {
         return await createAnnotation(db, {
+          id,
           pageId,
           text,
           html: html || null,

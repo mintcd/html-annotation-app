@@ -99,6 +99,7 @@ const MATCH_MUTATION_ATTRIBUTES = ["class", "style", "hidden", "aria-hidden", "d
 const MEANINGFUL_MUTATION_ATTRIBUTES = new Set(MATCH_MUTATION_ATTRIBUTES);
 const ANNOTATOR_OWNED_SELECTOR = [
   "#annotation-highlight-styles",
+  "#annotation-resize-preview-styles",
   "#annotation-read-aloud-styles",
   "#annotation-find-in-page-styles",
   "span.highlighted-text[data-highlight-id]",
