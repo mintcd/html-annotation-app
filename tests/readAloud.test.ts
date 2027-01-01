@@ -15,15 +15,18 @@ import {
   clampTtsPauseMs,
   computeProtectedCacheIndices,
   computeTransitionPauseMs,
+  decideTtsTransitionLoading,
   formatTtsVoiceLabel,
   formatTtsVoiceName,
   isLocalTtsBaseUrl,
+  MAX_TTS_INPUT_CHARS,
   normalizeCustomTtsBaseUrl,
   normalizeTtsVoices,
   planTtsPrefetchIndices,
   resolveVoiceSelection,
   selectAudioCacheEvictionKeys,
   splitTextIntoSentences,
+  TTS_CONTINUOUS_LOADING_GRACE_MS,
   TTS_MAX_AUDIO_CACHE_ENTRIES,
   validateTtsSpeechRequest,
 } from "../src/plugins/read-aloud/tts.ts";
@@ -172,7 +175,7 @@ test("validates speech payloads and enforces stateless proxy URL validation", ()
   );
   assert.equal(
     validateTtsSpeechRequest({
-      input: "x".repeat(2500),
+      input: "x".repeat(MAX_TTS_INPUT_CHARS + 1),
       server: { baseUrl: "https://tts.mintcd.dev" },
     }).ok,
     false,
@@ -316,7 +319,7 @@ test("plans sequential TTS lookahead queue with count/char caps and protects ski
   assert.deepEqual(planTtsPrefetchIndices(shortSentences, 7), [8, 9]);
   assert.deepEqual(planTtsPrefetchIndices(shortSentences, 9), []);
 
-  // Short sentence followed by long sentence still buffers upcoming runway.
+  // Explicit char budget stops once cumulative chars exceed maxChars after minSentences.
   const mixed = [
     { text: "Yes." },
     { text: "A".repeat(420) },
@@ -326,11 +329,11 @@ test("plans sequential TTS lookahead queue with count/char caps and protects ski
     { text: "E".repeat(100) },
   ];
   // 420 + 380 + 350 = 1150 <= 1200 (3 sentences), adding 300 -> 1450 > 1200 stops.
-  assert.deepEqual(planTtsPrefetchIndices(mixed, 0), [1, 2, 3]);
+  assert.deepEqual(planTtsPrefetchIndices(mixed, 0, { maxChars: 1200 }), [1, 2, 3]);
 
-  // Very long sentences still guarantee at least 2 upcoming sentences (minSentences = 2).
+  // Very long sentences still guarantee at least minSentences (2) even if exceeding maxChars.
   const veryLong = Array.from({ length: 6 }, () => ({ text: "L".repeat(700) }));
-  assert.deepEqual(planTtsPrefetchIndices(veryLong, 0), [1, 2]);
+  assert.deepEqual(planTtsPrefetchIndices(veryLong, 0, { maxChars: 1200 }), [1, 2]);
 
   // Protected window keeps last 5 previous sentences + current + lookahead.
   const lookahead = planTtsPrefetchIndices(shortSentences, 6); // [7, 8, 9]
@@ -350,5 +353,37 @@ test("plans sequential TTS lookahead queue with count/char caps and protects ski
   assert.deepEqual(
     selectAudioCacheEvictionKeys(lruKeys, 12, protectedKeys),
     ["k2", "k3", "k4"],
+  );
+});
+
+test("decideTtsTransitionLoading keeps continuous and cached transitions flicker-free", () => {
+  // Cached audio never flashes loading, even from idle or paused.
+  assert.deepEqual(
+    decideTtsTransitionLoading({ previousStatus: "idle", hasCachedAudio: true }),
+    { immediateStatus: "playing", deferLoadingMs: null },
+  );
+  assert.deepEqual(
+    decideTtsTransitionLoading({ previousStatus: "playing", hasCachedAudio: true, continuousAdvance: true }),
+    { immediateStatus: "playing", deferLoadingMs: null },
+  );
+
+  // Continuous advance on uncached audio holds "playing" for the grace window before showing loading.
+  assert.deepEqual(
+    decideTtsTransitionLoading({ previousStatus: "playing", hasCachedAudio: false, continuousAdvance: true }),
+    { immediateStatus: "playing", deferLoadingMs: TTS_CONTINUOUS_LOADING_GRACE_MS },
+  );
+  assert.deepEqual(
+    decideTtsTransitionLoading({ previousStatus: "playing", hasCachedAudio: false }),
+    { immediateStatus: "playing", deferLoadingMs: TTS_CONTINUOUS_LOADING_GRACE_MS },
+  );
+
+  // Cold start on uncached audio shows loading immediately for tap feedback.
+  assert.deepEqual(
+    decideTtsTransitionLoading({ previousStatus: "idle", hasCachedAudio: false }),
+    { immediateStatus: "loading", deferLoadingMs: null },
+  );
+  assert.deepEqual(
+    decideTtsTransitionLoading({ previousStatus: "paused", hasCachedAudio: false }),
+    { immediateStatus: "loading", deferLoadingMs: null },
   );
 });

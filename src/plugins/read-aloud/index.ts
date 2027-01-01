@@ -18,6 +18,7 @@ import {
   clampTtsSpeed,
   computeProtectedCacheIndices,
   computeTransitionPauseMs,
+  decideTtsTransitionLoading,
   DEFAULT_PARAGRAPH_PAUSE_MS,
   DEFAULT_SENTENCE_PAUSE_MS,
   DEFAULT_TTS_MODEL,
@@ -238,6 +239,7 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
   const highlighterRef = useRef<ReadAloudHighlighter | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const pauseTimerRef = useRef<number | null>(null);
+  const loadingGraceTimerRef = useRef<number | null>(null);
   const playRunIdRef = useRef(0);
   const prefetchRunIdRef = useRef(0);
   const loadedAudioKeyRef = useRef<string | null>(null);
@@ -262,6 +264,13 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
     if (pauseTimerRef.current !== null) {
       window.clearTimeout(pauseTimerRef.current);
       pauseTimerRef.current = null;
+    }
+  }, []);
+
+  const clearLoadingGraceTimer = useCallback(() => {
+    if (loadingGraceTimerRef.current !== null) {
+      window.clearTimeout(loadingGraceTimerRef.current);
+      loadingGraceTimerRef.current = null;
     }
   }, []);
 
@@ -306,6 +315,17 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
       audioRef.current.preload = "auto";
     }
     return audioRef.current;
+  }, []);
+
+  const detachAudioElement = useCallback(() => {
+    const audio = audioRef.current;
+    if (audio) {
+      audio.onended = null;
+      audio.onerror = null;
+    }
+    loadedAudioKeyRef.current = null;
+    activePlayingKeyRef.current = null;
+    activePlayingUrlRef.current = null;
   }, []);
 
   const stopAudioElement = useCallback(() => {
@@ -742,9 +762,11 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
         readonly model?: string;
         readonly speed?: number;
         readonly server?: TtsServerConfig;
+        readonly continuous?: boolean;
       },
     ) => {
       clearPauseTimer();
+      clearLoadingGraceTimer();
 
       const activeServerUrl = (overrideSettings?.server?.baseUrl ?? serverUrlRef.current).trim();
       if (!activeServerUrl) {
@@ -807,18 +829,48 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
       }
       stopPrefetchQueue(activeWindowKeys);
 
-      stopAudioElement();
+      // On natural sentence-end transitions, detach handlers without emitting a
+      // spurious `pause()` between clips; silence mid-sentence clips on manual jumps.
+      const isNaturalAdvance = Boolean(overrideSettings?.continuous && audio.ended);
+      if (isNaturalAdvance) {
+        detachAudioElement();
+      } else {
+        stopAudioElement();
+      }
+
+      const cachedEntry = audioCacheRef.current.get(key);
+      const cachedUrl = cachedEntry?.url;
+      if (cachedEntry && cachedUrl) {
+        audioCacheRef.current.delete(key);
+        audioCacheRef.current.set(key, cachedEntry);
+      }
+
+      const loadingDecision = decideTtsTransitionLoading({
+        previousStatus: statusRef.current,
+        hasCachedAudio: Boolean(cachedUrl),
+        continuousAdvance: Boolean(overrideSettings?.continuous),
+      });
+
       setError(null);
       setCurrentIndex(clampedIndex);
       currentIndexRef.current = clampedIndex;
-      setStatus("loading");
-      statusRef.current = "loading";
+      setStatus(loadingDecision.immediateStatus);
+      statusRef.current = loadingDecision.immediateStatus;
+
+      if (loadingDecision.deferLoadingMs !== null) {
+        loadingGraceTimerRef.current = window.setTimeout(() => {
+          loadingGraceTimerRef.current = null;
+          if (playRunIdRef.current !== runId) return;
+          setStatus("loading");
+          statusRef.current = "loading";
+        }, loadingDecision.deferLoadingMs);
+      }
 
       highlighterRef.current?.highlight(sentence, { scroll: true });
 
       void (async () => {
         try {
-          const objectUrl = await fetchSentenceAudioUrl(
+          const objectUrl = cachedUrl ?? await fetchSentenceAudioUrl(
             sentence.text,
             activeVoiceId,
             activeModel,
@@ -852,12 +904,13 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
                 pauseTimerRef.current = window.setTimeout(() => {
                   pauseTimerRef.current = null;
                   if (playRunIdRef.current !== runId) return;
-                  playAtIndex(nextIndex);
+                  playAtIndex(nextIndex, { continuous: true });
                 }, delayMs);
               } else {
-                playAtIndex(nextIndex);
+                playAtIndex(nextIndex, { continuous: true });
               }
             } else {
+              clearLoadingGraceTimer();
               loadedAudioKeyRef.current = null;
               activePlayingKeyRef.current = null;
               activePlayingUrlRef.current = null;
@@ -870,6 +923,7 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
           audio.onerror = () => {
             if (playRunIdRef.current !== runId) return;
             clearPauseTimer();
+            clearLoadingGraceTimer();
             loadedAudioKeyRef.current = null;
             activePlayingKeyRef.current = null;
             activePlayingUrlRef.current = null;
@@ -884,6 +938,7 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
             return;
           }
 
+          clearLoadingGraceTimer();
           setStatus("playing");
           statusRef.current = "playing";
 
@@ -900,6 +955,7 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
           if (playError instanceof Error && playError.name === "AbortError") return;
 
           clearPauseTimer();
+          clearLoadingGraceTimer();
           loadedAudioKeyRef.current = null;
           activePlayingKeyRef.current = null;
           activePlayingUrlRef.current = null;
@@ -918,7 +974,9 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
       })();
     },
     [
+      clearLoadingGraceTimer,
       clearPauseTimer,
+      detachAudioElement,
       ensureAudioElement,
       fetchSentenceAudioUrl,
       refreshDocumentSentences,
@@ -931,17 +989,19 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
   const stop = useCallback(() => {
     playRunIdRef.current += 1;
     clearPauseTimer();
+    clearLoadingGraceTimer();
     stopPrefetchQueue();
     stopAudioElement();
     setStatus("idle");
     statusRef.current = "idle";
     setError(null);
     highlighterRef.current?.clear();
-  }, [clearPauseTimer, stopAudioElement, stopPrefetchQueue]);
+  }, [clearLoadingGraceTimer, clearPauseTimer, stopAudioElement, stopPrefetchQueue]);
 
   const pause = useCallback(() => {
     // Stop scheduling or continuing speculative prefetches while paused while
     // retaining all already-cached blobs (both upcoming and skip-back history).
+    clearLoadingGraceTimer();
     stopPrefetchQueue();
 
     // If pausing during the silent gap between sentences/paragraphs, advance to
@@ -964,21 +1024,21 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
     }
 
     const audio = audioRef.current;
-    if (statusRef.current === "playing" && audio && !audio.paused) {
+    if (statusRef.current === "playing" && audio && !audio.paused && loadedAudioKeyRef.current) {
       audio.pause();
       setStatus("paused");
       statusRef.current = "paused";
       return;
     }
 
-    if (statusRef.current === "loading") {
+    if (statusRef.current === "loading" || statusRef.current === "playing") {
       playRunIdRef.current += 1;
       loadedAudioKeyRef.current = null;
       activePlayingKeyRef.current = null;
       setStatus("paused");
       statusRef.current = "paused";
     }
-  }, [clearPauseTimer, stopPrefetchQueue]);
+  }, [clearLoadingGraceTimer, clearPauseTimer, stopPrefetchQueue]);
 
   const play = useCallback(
     (startIndex?: number) => {
@@ -1281,6 +1341,7 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
 
     playRunIdRef.current += 1;
     clearPauseTimer();
+    clearLoadingGraceTimer();
     stopPrefetchQueue();
     stopAudioElement();
     clearAudioCache();
@@ -1302,6 +1363,7 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
     return () => {
       playRunIdRef.current += 1;
       clearPauseTimer();
+      clearLoadingGraceTimer();
       stopPrefetchQueue();
       stopAudioElement();
       clearAudioCache();
@@ -1312,6 +1374,7 @@ function useReadAloudPlugin(host: FrameHostContext): ReadAloudPluginState {
     };
   }, [
     clearAudioCache,
+    clearLoadingGraceTimer,
     clearPauseTimer,
     host.document,
     host.root,
@@ -1506,6 +1569,7 @@ export {
   clampTtsSpeed,
   computeProtectedCacheIndices,
   computeTransitionPauseMs,
+  decideTtsTransitionLoading,
   DEFAULT_PARAGRAPH_PAUSE_MS,
   DEFAULT_SENTENCE_PAUSE_MS,
   DEFAULT_TTS_MODEL,
@@ -1527,6 +1591,7 @@ export {
   resolveVoiceSelection,
   selectAudioCacheEvictionKeys,
   splitTextIntoSentences,
+  TTS_CONTINUOUS_LOADING_GRACE_MS,
   TTS_HISTORY_CACHE_SENTENCES,
   TTS_MAX_AUDIO_CACHE_ENTRIES,
   TTS_PREFETCH_MAX_CHARS,
@@ -1539,6 +1604,7 @@ export {
   type TtsPrefetchPlanOptions,
   type TtsServerConfig,
   type TtsSpeechValidationResult,
+  type TtsTransitionLoadingDecision,
   type TtsVoice,
   type ValidatedTtsSpeechRequest,
 } from "./tts.ts";

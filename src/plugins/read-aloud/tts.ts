@@ -11,9 +11,10 @@ export const MAX_TTS_INPUT_CHARS = 4096;
 export const MAX_SENTENCE_CHARS = 420;
 export const TTS_PREFETCH_MAX_SENTENCES = 5;
 export const TTS_PREFETCH_MIN_SENTENCES = 2;
-export const TTS_PREFETCH_MAX_CHARS = 1200;
+export const TTS_PREFETCH_MAX_CHARS = 16384;
 export const TTS_HISTORY_CACHE_SENTENCES = 5;
 export const TTS_MAX_AUDIO_CACHE_ENTRIES = 12;
+export const TTS_CONTINUOUS_LOADING_GRACE_MS = 220;
 
 export const TTS_SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 
@@ -623,6 +624,41 @@ export function selectAudioCacheEvictionKeys(
     remaining -= 1;
   }
   return toEvict;
+}
+
+export type TtsTransitionLoadingDecision = {
+  readonly immediateStatus: "playing" | "loading";
+  readonly deferLoadingMs: number | null;
+};
+
+/**
+ * Decide whether starting or advancing playback should show `"playing"`
+ * seamlessly or flip to `"loading"`.
+ *
+ * - Cached audio never flashes a spinner (`immediateStatus: "playing"`).
+ * - Continuous transitions from active playback hold `"playing"` for a short
+ *   grace window (`TTS_CONTINUOUS_LOADING_GRACE_MS`) so near-ready prefetches
+ *   transition without button flicker while genuine stalls still show loading.
+ * - Cold starts on uncached audio enter `"loading"` immediately for instant feedback.
+ */
+export function decideTtsTransitionLoading(options: {
+  readonly previousStatus: "idle" | "loading" | "playing" | "paused" | "error";
+  readonly hasCachedAudio: boolean;
+  readonly continuousAdvance?: boolean;
+  readonly graceMs?: number;
+}): TtsTransitionLoadingDecision {
+  if (options.hasCachedAudio) {
+    return { immediateStatus: "playing", deferLoadingMs: null };
+  }
+
+  if (options.continuousAdvance || options.previousStatus === "playing") {
+    const graceMs = Math.max(0, Math.floor(options.graceMs ?? TTS_CONTINUOUS_LOADING_GRACE_MS));
+    return graceMs > 0
+      ? { immediateStatus: "playing", deferLoadingMs: graceMs }
+      : { immediateStatus: "loading", deferLoadingMs: null };
+  }
+
+  return { immediateStatus: "loading", deferLoadingMs: null };
 }
 
 export function parseServerConfig(raw: unknown): {
