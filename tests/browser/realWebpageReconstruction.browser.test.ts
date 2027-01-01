@@ -41,7 +41,7 @@ async function buildBundle(): Promise<string> {
     stdin: {
       contents: `
         export * from './src/browser/index.ts';
-        export { findTextAnchorMatch, normalizeAnchorText } from './src/core/annotation/model/index.ts';
+        export { findTextAnchorMatch, normalizeAnchorText } from './src/core/annotation/model.ts';
         export { annotationFromRow } from './src/core/domain/records.ts';
       `,
       resolveDir: process.cwd(),

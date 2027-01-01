@@ -20,12 +20,12 @@
   "dependencies": {
     "@mintcd/sync-engine": "^3.0.0",
     "cheerio": "^1.0.0",
-    "framer-motion": "^12.23.22",
-    "katex": "^0.19.0",
+    "domutils": "file:./compat/domutils",
+    "framer-motion": "^15.1.0",
+    "katex": "^0.19.8",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-icons": "^5.5.0",
-    "styled-components": "^6.1.19",
     "workbox-core": "^7.4.1",
     "workbox-expiration": "^7.4.1",
     "workbox-precaching": "^7.4.1",
@@ -53,19 +53,29 @@
     "eslint-plugin-react-hooks": "^7.0.1",
     "globals": "^16.4.0",
     "jsdom": "^29.1.1",
-    "miniflare": "5.20261019.2-beta",
+    "miniflare": "5.20261217.0",
     "playwright-core": "^1.66.1",
     "react-server-dom-webpack": "^19.3.1",
     "typescript": "^5",
     "typescript-eslint": "^8.56.1",
     "vinext": "^1.3.0",
-    "vite": "^8.3.4",
+    "vite": "^8.4.6",
     "vite-plugin-pwa": "^1.3.0",
+    "vitest": "^5.1.2",
     "wrangler": "^4.152.0"
   },
   "overrides": {
+    "cheerio": {
+      "css-what": "8.1.0",
+      "domutils": "$domutils",
+      "parse5": "8.1.1"
+    },
     "satori": {
       "fflate": "0.7.5"
-    }
+    },
+    "workbox-build": {
+      "glob": "15.0.21"
+    },
+    "ws@8.23.1": "8.23.4"
   }
 }
