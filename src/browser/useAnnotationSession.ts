@@ -1,8 +1,8 @@
 "use client";
 
 import {
-  useCallback,
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   type RefCallback,
@@ -271,37 +271,41 @@ export function useAnnotationSession({
     return startFrameHistory(activeDocument, window);
   }, [activeDocument]);
 
-  const disposeAnnotationMatching = useCallback(() => {
+  const disposeAnnotationMatching = () => {
     matchStateRef.current = createInitialMatchBatchState(matchStateRef.current.generation + 1);
     annotationMatchCleanupRef.current?.();
     annotationMatchCleanupRef.current = null;
-  }, []);
+  };
 
-  const disposeDocumentSession = useCallback(() => {
+  const disposeDocumentSession = () => {
     disposeAnnotationMatching();
     documentCleanupRef.current?.();
     documentCleanupRef.current = null;
-  }, [disposeAnnotationMatching]);
+  };
 
-  const clearDocumentSnapshot = useCallback(
-    (error = "", errorKind: FrameErrorKind = error ? "document" : null) => {
-      disposeDocumentSession();
-      setSnapshot((previous) => ({
-        ...previous,
-        document: null,
-        root: null,
-        ready: false,
-        error,
-        errorKind,
-      }));
-    },
-    [disposeDocumentSession],
-  );
+  const onDisposeDocumentSession = useEffectEvent(() => {
+    disposeDocumentSession();
+  });
+
+  const clearDocumentSnapshot = (
+    error = "",
+    errorKind: FrameErrorKind = error ? "document" : null,
+  ) => {
+    disposeDocumentSession();
+    setSnapshot((previous) => ({
+      ...previous,
+      document: null,
+      root: null,
+      ready: false,
+      error,
+      errorKind,
+    }));
+  };
 
   useEffect(() => {
     let cancelled = false;
     frameLoadIdRef.current++;
-    disposeDocumentSession();
+    onDisposeDocumentSession();
 
     void ensureFrameCacheReady()
       .then(() => {
@@ -322,10 +326,9 @@ export function useAnnotationSession({
     return () => {
       cancelled = true;
     };
-  }, [disposeDocumentSession, iframeUrl]);
+  }, [iframeUrl]);
 
-  const handleFrameLoad = useCallback(
-    async (iframe: HTMLIFrameElement) => {
+  const handleFrameLoad = async (iframe: HTMLIFrameElement) => {
       const doc = iframe.contentDocument;
       if (!iframe.getAttribute("src") || !doc) return;
 
@@ -389,16 +392,15 @@ export function useAnnotationSession({
         error: "",
         errorKind: null,
       });
-    },
-    [clearDocumentSnapshot, db, pageUrl],
-  );
+  };
+
+  const onFrameLoad = useEffectEvent((iframe: HTMLIFrameElement) => handleFrameLoad(iframe));
 
   useEffect(() => {
-    handleFrameLoadRef.current = handleFrameLoad;
-  }, [handleFrameLoad]);
+    handleFrameLoadRef.current = (iframe) => onFrameLoad(iframe);
+  }, []);
 
-  const attachFrame = useCallback<RefCallback<HTMLIFrameElement>>(
-    (frame) => {
+  const attachFrame: RefCallback<HTMLIFrameElement> = (frame) => {
       if (attachedFrameRef.current === frame) return;
 
       frameLoadCleanupRef.current?.();
@@ -430,17 +432,15 @@ export function useAnnotationSession({
       if (frame.getAttribute("src")) {
         void handleFrameLoadRef.current(frame);
       }
-    },
-    [disposeDocumentSession],
-  );
+  };
 
   useEffect(() => {
     return () => {
       frameLoadCleanupRef.current?.();
       frameLoadCleanupRef.current = null;
-      disposeDocumentSession();
+      onDisposeDocumentSession();
     };
-  }, [disposeDocumentSession]);
+  }, []);
 
   const reportFrameError = (message = "Failed to load page", kind: Exclude<FrameErrorKind, null> = "frameLoad") => {
     frameLoadIdRef.current++;

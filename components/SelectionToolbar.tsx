@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useEffect, useEffectEvent, useRef, useState } from "react";
 import ColorPicker from "./ColorPicker";
 import { Comment, Highlighter } from "./icons";
 import { IconButton } from "./design-system/icon-button";
@@ -207,17 +207,17 @@ export function useAnnotationSelection(
     contextualRef.current = contextual;
   }, [contextual]);
 
-  const updateRange = useCallback((nextRange: Range | null) => {
+  const updateRange = (nextRange: Range | null) => {
     setRange(nextRange);
     if (nextRange) overlayActions?.showSelection();
     else if (contextualRef.current?.type === "selection") overlayActions?.clearContextual();
-  }, [overlayActions]);
+  };
 
   const visibleRange = contextual
     ? contextual.type === "selection" ? range : null
     : range;
 
-  const finalizeFromSelection = useCallback(() => {
+  const finalizeFromSelection = () => {
     if (suspendSelectionClearRef?.current) return;
     const iframeDoc = session.document;
     if (
@@ -245,7 +245,7 @@ export function useAnnotationSelection(
     }
 
     updateRange(r);
-  }, [session.document, session.frame, session.root, suspendSelectionClearRef, updateRange]);
+  };
 
   // Debounced fallback used for selection handle drags on mobile
   const debouncedFinalize = useDebouncedCallback(
@@ -253,8 +253,12 @@ export function useAnnotationSelection(
     100,
   );
 
+  const onFinalizeFromSelection = useEffectEvent(() => {
+    finalizeFromSelection();
+  });
+
   // While selection is changing, hide the menu immediately
-  const handleSelectionChanging = useCallback(() => {
+  const onSelectionChanging = useEffectEvent(() => {
     if (suspendSelectionClearRef?.current) return;
     const iframeDoc = session.document;
     if (
@@ -262,59 +266,53 @@ export function useAnnotationSelection(
       || iframeDoc?.documentElement.dataset.annotationResizeId
     ) return;
     updateRange(null);
-  }, [session.document, suspendSelectionClearRef, updateRange]);
+  });
 
-  const handlePointerUp = useCallback(() => {
-    window.requestAnimationFrame(finalizeFromSelection);
-  }, [finalizeFromSelection]);
-
-  const handlePointerDown = useCallback((e: PointerEvent) => {
+  const onPointerDown = useEffectEvent((e: PointerEvent) => {
     if (suspendSelectionClearRef?.current) return;
     const target = e.target as Element;
     if (menuRef.current && menuRef.current.contains(target)) {
       return;
     }
     updateRange(null);
-  }, [menuRef, suspendSelectionClearRef, updateRange]);
+  });
 
-  const handleKeyDown = useCallback((e: KeyboardEvent) => {
+  const onKeyDown = useEffectEvent((e: KeyboardEvent) => {
     if (e.key === "Escape") {
       updateRange(null);
     }
-  }, [updateRange]);
+  });
 
   useEffect(() => {
     if (!session.ready) return;
     const iDoc = session.document;
     if (!iDoc) return;
 
-    iDoc.addEventListener("pointerdown", handlePointerDown as EventListener, { capture: true });
-    iDoc.addEventListener("pointerup", handlePointerUp as EventListener, { capture: true });
-    iDoc.addEventListener("keydown", handleKeyDown as EventListener);
+    const handlePointerDown = (e: Event) => onPointerDown(e as PointerEvent);
+    const handlePointerUp = () => {
+      window.requestAnimationFrame(() => onFinalizeFromSelection());
+    };
+    const handleKeyDown = (e: Event) => onKeyDown(e as KeyboardEvent);
+    const handleSelectionChanging = () => onSelectionChanging();
+
+    iDoc.addEventListener("pointerdown", handlePointerDown, { capture: true });
+    iDoc.addEventListener("pointerup", handlePointerUp, { capture: true });
+    iDoc.addEventListener("keydown", handleKeyDown);
     if (isMobile) {
       iDoc.addEventListener("selectionchange", debouncedFinalize);
       iDoc.addEventListener("selectionchange", handleSelectionChanging);
     }
 
     return () => {
-      iDoc.removeEventListener("pointerdown", handlePointerDown as EventListener, { capture: true });
-      iDoc.removeEventListener("pointerup", handlePointerUp as EventListener, { capture: true });
-      iDoc.removeEventListener("keydown", handleKeyDown as EventListener);
+      iDoc.removeEventListener("pointerdown", handlePointerDown, { capture: true });
+      iDoc.removeEventListener("pointerup", handlePointerUp, { capture: true });
+      iDoc.removeEventListener("keydown", handleKeyDown);
       if (isMobile) {
         iDoc.removeEventListener("selectionchange", debouncedFinalize);
         iDoc.removeEventListener("selectionchange", handleSelectionChanging);
       }
     };
-  }, [
-    session.document,
-    session.ready,
-    isMobile,
-    handlePointerUp,
-    handlePointerDown,
-    handleKeyDown,
-    debouncedFinalize,
-    handleSelectionChanging,
-  ]);
+  }, [session.document, session.ready, isMobile, debouncedFinalize]);
 
   const dismissSelection = () => {
     const iframeWin = session.frame?.contentWindow;

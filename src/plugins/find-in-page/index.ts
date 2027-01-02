@@ -1,10 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useFramePlugin } from "../FramePluginProvider.tsx";
 import { defineFramePlugin, type FrameHostContext } from "../types.ts";
 import {
-  buildDocumentTextIndex,
   createFindInPageHighlighter,
   FIND_STYLE_ID,
   findInitialMatchIndex,
@@ -79,7 +78,21 @@ function isFindOwnedMutation(mutation: MutationRecord): boolean {
   return false;
 }
 
+// `_indexVersion` is intentionally accepted so React Compiler invalidates the
+// cached search snapshot whenever DOM mutations bump `indexVersion`.
+function searchDocumentMatches(
+  doc: Document,
+  root: HTMLElement,
+  query: string,
+  matchCase: boolean,
+  wholeWord: boolean,
+  _indexVersion: number,
+): FindSearchSnapshot {
+  return findMatchesInDocument(doc, root, query, { matchCase, wholeWord });
+}
+
 function useFindInPagePlugin(host: FrameHostContext): FindInPagePluginState {
+  const { document: hostDocument, root: hostRoot } = host;
   const [open, setOpen] = useState(false);
   const [query, setQueryState] = useState("");
   const [matchCase, setMatchCase] = useState(() => readStoredBoolean(MATCH_CASE_STORAGE_KEY));
@@ -91,66 +104,48 @@ function useFindInPagePlugin(host: FrameHostContext): FindInPagePluginState {
   const highlighterRef = useRef<FindInPageHighlighter | null>(null);
   const shouldScrollRef = useRef(false);
 
-  const available = Boolean(host.document && host.root);
+  const available = Boolean(hostDocument && hostRoot);
 
-  const textIndex = useMemo(() => {
-    void indexVersion;
-    if (!open || !host.document || !host.root) return null;
-    return buildDocumentTextIndex(host.root);
-  }, [host.document, host.root, indexVersion, open]);
-
-  const searchSnapshot = useMemo<FindSearchSnapshot>(() => {
-    if (!open || !host.document || !host.root || !query) {
-      return EMPTY_SEARCH;
-    }
-    return findMatchesInDocument(
-      host.document,
-      host.root,
-      query,
-      { matchCase, wholeWord },
-      textIndex,
-    );
-  }, [host.document, host.root, matchCase, open, query, textIndex, wholeWord]);
+  const searchSnapshot: FindSearchSnapshot = !open || !hostDocument || !hostRoot || !query
+    ? EMPTY_SEARCH
+    : searchDocumentMatches(hostDocument, hostRoot, query, matchCase, wholeWord, indexVersion);
 
   const matchCount = searchSnapshot.matches.length;
-  const activeIndex = useMemo(() => {
-    if (matchCount === 0) return -1;
-    if (navigatedIndex !== null && navigatedIndex >= 0 && navigatedIndex < matchCount) {
-      return navigatedIndex;
-    }
-    if (navigatedIndex !== null && navigatedIndex >= matchCount) {
-      return matchCount - 1;
-    }
-    return findInitialMatchIndex(searchSnapshot.matches);
-  }, [matchCount, navigatedIndex, searchSnapshot.matches]);
+  // Keep `initialIndex` in its own statement so React Compiler does not merge
+  // `navigatedIndex` into the `searchSnapshot` memo scope.
+  const initialIndex = findInitialMatchIndex(searchSnapshot.matches);
+  const activeIndex = matchCount === 0
+    ? -1
+    : navigatedIndex !== null && navigatedIndex >= 0 && navigatedIndex < matchCount
+      ? navigatedIndex
+      : navigatedIndex !== null && navigatedIndex >= matchCount
+        ? matchCount - 1
+        : initialIndex;
 
-  const openBar = useCallback(
-    (initialQuery?: string) => {
-      if (!host.document || !host.root) return;
-      if (initialQuery !== undefined) {
-        setQueryState(initialQuery);
+  const openBar = (initialQuery?: string) => {
+    if (!hostDocument || !hostRoot) return;
+    if (initialQuery !== undefined) {
+      setQueryState(initialQuery);
+      setNavigatedIndex(null);
+      shouldScrollRef.current = Boolean(initialQuery.trim());
+    } else {
+      const selected = readSelectedFindText(hostDocument);
+      if (selected) {
+        setQueryState(selected);
         setNavigatedIndex(null);
-        shouldScrollRef.current = Boolean(initialQuery.trim());
-      } else {
-        const selected = readSelectedFindText(host.document);
-        if (selected) {
-          setQueryState(selected);
-          setNavigatedIndex(null);
-          shouldScrollRef.current = true;
-        }
+        shouldScrollRef.current = true;
       }
-      setOpen(true);
-      setFocusVersion((version) => version + 1);
-    },
-    [host.document, host.root],
-  );
+    }
+    setOpen(true);
+    setFocusVersion((version) => version + 1);
+  };
 
-  const close = useCallback(() => {
+  const close = () => {
     shouldScrollRef.current = false;
     setOpen(false);
     setNavigatedIndex(null);
     highlighterRef.current?.clear();
-  }, []);
+  };
 
   const toggleBar = () => {
     if (open) {
@@ -186,30 +181,30 @@ function useFindInPagePlugin(host: FrameHostContext): FindInPagePluginState {
     setNavigatedIndex(null);
   };
 
-  const next = useCallback(() => {
+  const next = () => {
     if (matchCount === 0) return;
     shouldScrollRef.current = true;
     const target = activeIndex < 0 ? 0 : (activeIndex + 1) % matchCount;
     setNavigatedIndex(target);
-  }, [activeIndex, matchCount]);
+  };
 
-  const previous = useCallback(() => {
+  const previous = () => {
     if (matchCount === 0) return;
     shouldScrollRef.current = true;
     const target = activeIndex <= 0 ? matchCount - 1 : activeIndex - 1;
     setNavigatedIndex(target);
-  }, [activeIndex, matchCount]);
+  };
 
   // Manage iframe highlighter lifecycle per iframe document.
   useEffect(() => {
     highlighterRef.current?.dispose();
     highlighterRef.current = null;
 
-    if (!host.document || !host.root) {
+    if (!hostDocument || !hostRoot) {
       return;
     }
 
-    const highlighter = createFindInPageHighlighter(host.document);
+    const highlighter = createFindInPageHighlighter(hostDocument);
     highlighterRef.current = highlighter;
 
     return () => {
@@ -218,7 +213,7 @@ function useFindInPagePlugin(host: FrameHostContext): FindInPagePluginState {
       }
       highlighter.dispose();
     };
-  }, [host.document, host.root]);
+  }, [hostDocument, hostRoot]);
 
   // Render match highlights and scroll the active match into view.
   useEffect(() => {
@@ -239,9 +234,9 @@ function useFindInPagePlugin(host: FrameHostContext): FindInPagePluginState {
   // Re-index matches when page content mutates while Find is open (e.g. toggling
   // Reading Mode or adding a highlight) without moving the user's scroll position.
   useEffect(() => {
-    if (!open || !host.document || !host.root) return;
-    const doc = host.document;
-    const root = host.root;
+    if (!open || !hostDocument || !hostRoot) return;
+    const doc = hostDocument;
+    const root = hostRoot;
     const frameWindow = doc.defaultView;
     const ObserverCtor = frameWindow?.MutationObserver ?? globalThis.MutationObserver;
     if (!ObserverCtor) return;
@@ -288,44 +283,44 @@ function useFindInPagePlugin(host: FrameHostContext): FindInPagePluginState {
         timerId = null;
       }
     };
-  }, [host.document, host.root, open]);
+  }, [hostDocument, hostRoot, open]);
+
+  const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    const key = event.key.toLowerCase();
+    const mod = event.ctrlKey || event.metaKey;
+
+    if (mod && !event.altKey && key === "f") {
+      event.preventDefault();
+      openBar();
+      return;
+    }
+
+    if (!open) return;
+
+    if (event.key === "F3" || (mod && !event.altKey && key === "g")) {
+      event.preventDefault();
+      if (event.shiftKey) previous();
+      else next();
+      return;
+    }
+
+    if (event.key === "Escape" && event.currentTarget === hostDocument) {
+      event.preventDefault();
+      close();
+    }
+  });
 
   // Global & iframe keyboard shortcuts: Ctrl/Cmd+F to open, F3 / Ctrl/Cmd+G for next/prev.
   useEffect(() => {
     if (!available) return;
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      const key = event.key.toLowerCase();
-      const mod = event.ctrlKey || event.metaKey;
-
-      if (mod && !event.altKey && key === "f") {
-        event.preventDefault();
-        openBar();
-        return;
-      }
-
-      if (!open) return;
-
-      if (event.key === "F3" || (mod && !event.altKey && key === "g")) {
-        event.preventDefault();
-        if (event.shiftKey) previous();
-        else next();
-        return;
-      }
-
-      if (event.key === "Escape" && event.currentTarget === host.document) {
-        event.preventDefault();
-        close();
-      }
-    };
-
+    const handleKeyDown = (event: KeyboardEvent) => onKeyDown(event);
     window.addEventListener("keydown", handleKeyDown, { capture: true });
-    host.document?.addEventListener("keydown", handleKeyDown, { capture: true });
+    hostDocument?.addEventListener("keydown", handleKeyDown, { capture: true });
     return () => {
       window.removeEventListener("keydown", handleKeyDown, { capture: true });
-      host.document?.removeEventListener("keydown", handleKeyDown, { capture: true });
+      hostDocument?.removeEventListener("keydown", handleKeyDown, { capture: true });
     };
-  }, [available, close, host.document, next, open, openBar, previous]);
+  }, [available, hostDocument]);
 
   return {
     open,

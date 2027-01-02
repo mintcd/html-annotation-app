@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { useFramePlugin } from "../FramePluginProvider.tsx";
 import { defineFramePlugin, type FrameHostContext } from "../types.ts";
 import { startHrefClickInterceptor } from "./dom.ts";
@@ -41,13 +41,14 @@ function useHrefClickPlugin(host: FrameHostContext): HrefClickPluginState {
       : null
     : localHref;
 
-  const promptHref = useCallback(
-    (href: string) => {
-      if (openDialog) openDialog(HREF_CLICK_PLUGIN_ID, { href });
-      else setLocalHref(href);
-    },
-    [openDialog],
-  );
+  const promptHref = (href: string) => {
+    if (openDialog) openDialog(HREF_CLICK_PLUGIN_ID, { href });
+    else setLocalHref(href);
+  };
+
+  const onPromptHref = useEffectEvent((href: string) => {
+    promptHref(href);
+  });
 
   const close = () => {
     if (closeDialog) closeDialog();
@@ -66,8 +67,8 @@ function useHrefClickPlugin(host: FrameHostContext): HrefClickPluginState {
 
   useEffect(() => {
     if (!frameDocument) return;
-    return startHrefClickInterceptor(frameDocument, promptHref, { sourcePageUrl: pageUrl });
-  }, [frameDocument, pageUrl, promptHref]);
+    return startHrefClickInterceptor(frameDocument, (href) => onPromptHref(href), { sourcePageUrl: pageUrl });
+  }, [frameDocument, pageUrl]);
 
   return { pendingHref, promptHref, close, openInAnnotator, openOriginal };
 }

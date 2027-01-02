@@ -2,9 +2,9 @@
 
 import {
   createContext,
-  useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   type ReactNode,
@@ -96,7 +96,7 @@ export function AuthSyncProvider({ children }: { readonly children: ReactNode })
   const lastSessionRef = useRef<SyncSession | undefined>(undefined);
   const requestSeqRef = useRef(0);
 
-  const loadSession = useCallback(async (): Promise<ResolvedSession> => {
+  const loadSession = async (): Promise<ResolvedSession> => {
     const storage = browserSessionStorage();
     const cached = lastSessionRef.current ?? readCachedSyncSession(storage);
     const offlineFallback = (): ResolvedSession => ({
@@ -119,9 +119,9 @@ export function AuthSyncProvider({ children }: { readonly children: ReactNode })
       }
       throw error;
     }
-  }, []);
+  };
 
-  const applySession = useCallback((next: ResolvedSession) => {
+  const applySession = (next: ResolvedSession) => {
     const previous = lastSessionRef.current;
     if (
       previous
@@ -136,14 +136,18 @@ export function AuthSyncProvider({ children }: { readonly children: ReactNode })
     setSessionError(undefined);
     setResolved(next);
     setSessionReady(true);
-  }, []);
+  };
 
-  const refreshSession = useCallback(async (): Promise<SyncSession> => {
+  const refreshSession = async (): Promise<SyncSession> => {
     const req = ++requestSeqRef.current;
     const next = await loadSession();
     if (req === requestSeqRef.current) applySession(next);
     return next.session;
-  }, [applySession, loadSession]);
+  };
+
+  const onLoadSession = useEffectEvent(() => loadSession());
+  const onApplySession = useEffectEvent((next: ResolvedSession) => applySession(next));
+  const onRefreshSession = useEffectEvent(() => refreshSession());
 
   const resetLocalSync = async (): Promise<void> => {
     const active = lastSessionRef.current ?? resolved.session;
@@ -169,9 +173,9 @@ export function AuthSyncProvider({ children }: { readonly children: ReactNode })
   useEffect(() => {
     let cancelled = false;
     const req = ++requestSeqRef.current;
-    void loadSession()
+    void onLoadSession()
       .then((next) => {
-        if (!cancelled && req === requestSeqRef.current) applySession(next);
+        if (!cancelled && req === requestSeqRef.current) onApplySession(next);
       })
       .catch((error: unknown) => {
         if (cancelled || req !== requestSeqRef.current) return;
@@ -187,14 +191,14 @@ export function AuthSyncProvider({ children }: { readonly children: ReactNode })
       });
 
     const onOnline = () => {
-      void refreshSession().catch(setSessionError);
+      void onRefreshSession().catch(setSessionError);
     };
     window.addEventListener("online", onOnline);
     return () => {
       cancelled = true;
       window.removeEventListener("online", onOnline);
     };
-  }, [applySession, loadSession, refreshSession]);
+  }, []);
 
   const value: AuthSessionContextValue = {
     session: resolved.session,

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useEffect, useEffectEvent, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useSyncStatus } from "../lib/sync";
 import { useClickOutside, useHotkey, useMobile } from "../src/hooks";
@@ -344,18 +344,14 @@ export function AnnotatorToolbar() {
   const showTrigger = panel.type === "closed" || panel.type === "toolbar";
   const hasPageNote = Boolean(pageNote?.content.trim());
 
-  const setPanel = useCallback(
-    (next: AnnotatorPanel) => {
-      if (overlayActions) overlayActions.setPanel(next);
-      else setInternalPanel(next);
-    },
-    [overlayActions],
-  );
-
-  const closePanel = useCallback(() => {
+  const closePanel = () => {
     if (overlayActions) overlayActions.closePanel();
     else setInternalPanel({ type: "closed" });
-  }, [overlayActions]);
+  };
+
+  const onClosePanel = useEffectEvent(() => {
+    closePanel();
+  });
 
   const toggleToolbar = () => {
     if (overlayActions) {
@@ -411,24 +407,24 @@ export function AnnotatorToolbar() {
     if (!menuOpen) return;
     const handleBlur = () => {
       window.setTimeout(() => {
-        if (document.activeElement === session.frame) closePanel();
+        if (document.activeElement === session.frame) onClosePanel();
       }, 0);
     };
     window.addEventListener("blur", handleBlur);
     return () => window.removeEventListener("blur", handleBlur);
-  }, [closePanel, menuOpen, session.frame]);
+  }, [menuOpen, session.frame]);
 
   useEffect(() => {
     if (panel.type === "closed" || overlayActions) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented) {
         event.preventDefault();
-        setPanel({ type: "closed" });
+        setInternalPanel({ type: "closed" });
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [overlayActions, panel.type, setPanel]);
+  }, [overlayActions, panel.type]);
 
   const scale = viewportInfo.scale ?? 1;
   const rightOffset = isMobile

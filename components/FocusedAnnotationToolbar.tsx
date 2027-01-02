@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useEffectEvent, useRef } from "react";
 import ColorPicker from "./ColorPicker";
 import {
   useAnnotationActions,
@@ -72,43 +72,48 @@ function FocusedHighlightMenu({ activeAnnotationId, setFocusedId }: FocusedHighl
     }
   }, [showCommentInput]);
 
-  const measureAnchor = useCallback(() => {
+  const measureAnchor = () => {
     if (!activeAnnotationId) {
       setAnchorRect(null);
       return;
     }
 
     setAnchorRect(session.getHighlightRect(activeAnnotationId));
-  }, [activeAnnotationId, session]);
+  };
+
+  const onMeasureAnchor = useEffectEvent(() => {
+    measureAnchor();
+  });
 
   useEffect(() => {
     const iframeWindow = session.frame?.contentWindow;
     const iframeDocument = session.document;
     const content = session.root;
     const visualViewport = window.visualViewport;
-    const animationFrame = window.requestAnimationFrame(measureAnchor);
-    iframeWindow?.addEventListener('scroll', measureAnchor, { passive: true });
-    iframeDocument?.addEventListener('scroll', measureAnchor, { passive: true, capture: true });
-    iframeWindow?.addEventListener('resize', measureAnchor);
-    window.addEventListener('resize', measureAnchor);
-    visualViewport?.addEventListener('resize', measureAnchor);
-    visualViewport?.addEventListener('scroll', measureAnchor);
+    const handleMeasure = () => onMeasureAnchor();
+    const animationFrame = window.requestAnimationFrame(handleMeasure);
+    iframeWindow?.addEventListener('scroll', handleMeasure, { passive: true });
+    iframeDocument?.addEventListener('scroll', handleMeasure, { passive: true, capture: true });
+    iframeWindow?.addEventListener('resize', handleMeasure);
+    window.addEventListener('resize', handleMeasure);
+    visualViewport?.addEventListener('resize', handleMeasure);
+    visualViewport?.addEventListener('scroll', handleMeasure);
     const resizeObserver = content && typeof ResizeObserver !== 'undefined'
-      ? new ResizeObserver(measureAnchor)
+      ? new ResizeObserver(handleMeasure)
       : null;
     if (content && resizeObserver) resizeObserver.observe(content);
 
     return () => {
       window.cancelAnimationFrame(animationFrame);
-      iframeWindow?.removeEventListener('scroll', measureAnchor);
-      iframeDocument?.removeEventListener('scroll', measureAnchor, true);
-      iframeWindow?.removeEventListener('resize', measureAnchor);
-      window.removeEventListener('resize', measureAnchor);
-      visualViewport?.removeEventListener('resize', measureAnchor);
-      visualViewport?.removeEventListener('scroll', measureAnchor);
+      iframeWindow?.removeEventListener('scroll', handleMeasure);
+      iframeDocument?.removeEventListener('scroll', handleMeasure, true);
+      iframeWindow?.removeEventListener('resize', handleMeasure);
+      window.removeEventListener('resize', handleMeasure);
+      visualViewport?.removeEventListener('resize', handleMeasure);
+      visualViewport?.removeEventListener('scroll', handleMeasure);
       resizeObserver?.disconnect();
     };
-  }, [measureAnchor, session.document, session.frame, session.root]);
+  }, [activeAnnotationId, session.document, session.frame, session.root]);
 
   const styles = useMenuOnFocusStyles(menuRef, anchorRect, isTextareaFocused, commentAnchor);
   const currentAnnotation = annotations.find((annotation) => annotation.id === activeAnnotationId);
@@ -355,14 +360,18 @@ export function useActiveAnnotationId() {
     activeAnnotationIdRef.current = activeAnnotationId;
   }, [activeAnnotationId, contextual]);
 
-  const updateFocusedId = useCallback((id: string | null) => {
+  const updateFocusedId = (id: string | null) => {
     if (overlayActions) {
       if (id) overlayActions.showHighlight(id);
       else overlayActions.clearContextual();
     } else {
       setFallbackId(id);
     }
-  }, [overlayActions]);
+  };
+
+  const onUpdateFocusedId = useEffectEvent((id: string | null) => {
+    updateFocusedId(id);
+  });
 
   useEffect(() => {
     if (!session.ready) return;
@@ -406,7 +415,7 @@ export function useActiveAnnotationId() {
         const span = target as HTMLSpanElement;
         const id = span.dataset.highlightId;
         if (id) {
-          updateFocusedId(currentId === id ? null : id);
+          onUpdateFocusedId(currentId === id ? null : id);
           return;
         }
       }
@@ -417,18 +426,18 @@ export function useActiveAnnotationId() {
         const span = highlightedSpan as HTMLSpanElement;
         const id = span.dataset.highlightId;
         if (id) {
-          updateFocusedId(currentId === id ? null : id);
+          onUpdateFocusedId(currentId === id ? null : id);
           return;
         }
       }
 
       // Click/touch outside any highlight - close menu
-      updateFocusedId(null);
+      onUpdateFocusedId(null);
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        updateFocusedId(null);
+        onUpdateFocusedId(null);
       }
     };
 
@@ -439,7 +448,7 @@ export function useActiveAnnotationId() {
       iDoc.removeEventListener('pointerup', handleInteraction);
       iDoc.removeEventListener('keydown', handleKeyDown as EventListener);
     };
-  }, [session.document, session.ready, updateFocusedId]);
+  }, [session.document, session.ready]);
 
   return { activeAnnotationId, setFocusedId: updateFocusedId };
 }

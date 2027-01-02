@@ -2,7 +2,6 @@
 
 import {
   createContext,
-  useCallback,
   useContext,
   useEffect,
   useRef,
@@ -79,15 +78,10 @@ export function AnnotationDataProvider({
   const db = useDatabase();
   const palette = useHighlightPaletteOptional();
   const highlightColors = palette?.highlightColors ?? EMPTY_HIGHLIGHT_COLORS;
-  const resolveColorHex = useCallback(
-    (colorRef: string | null | undefined) =>
-      resolveHighlightColorHex(colorRef, highlightColors),
-    [highlightColors],
-  );
-  const resolveColorHexRef = useRef(resolveColorHex);
+  const highlightColorsRef = useRef(highlightColors);
   useEffect(() => {
-    resolveColorHexRef.current = resolveColorHex;
-  }, [resolveColorHex]);
+    highlightColorsRef.current = highlightColors;
+  }, [highlightColors]);
 
   const liveAnnotations = useLiveQuery((q) =>
     q.from("Annotation").select().where("page", "=", pageId),
@@ -138,7 +132,7 @@ export function AnnotationDataProvider({
     const generation = ++matchingGeneration.current;
 
     void session
-      .applyAnnotations(annotations, (color) => resolveColorHexRef.current(color))
+      .applyAnnotations(annotations, (color) => resolveHighlightColorHex(color, highlightColorsRef.current))
       .finally(() => {
         if (matchingGeneration.current === generation) {
           setMatchedDocument(targetDocument);
@@ -149,9 +143,9 @@ export function AnnotationDataProvider({
   useEffect(() => {
     if (!initialMatchingComplete) return;
     for (const annotation of annotations) {
-      session.updateHighlightColor(annotation.id, resolveColorHex(annotation.color));
+      session.updateHighlightColor(annotation.id, resolveHighlightColorHex(annotation.color, highlightColors));
     }
-  }, [annotations, initialMatchingComplete, resolveColorHex, session]);
+  }, [annotations, highlightColors, initialMatchingComplete, session]);
 
   const contentSession: AnnotationSession = {
     ...session,
@@ -202,7 +196,7 @@ export function AnnotationDataProvider({
     const { id, comment, color, text, html, position } = params;
 
     if (color !== undefined) {
-      session.updateHighlightColor(id, resolveColorHexRef.current(color));
+      session.updateHighlightColor(id, resolveHighlightColorHex(color, highlightColorsRef.current));
     }
 
     const savedComment = comment === undefined ? undefined : comment.trim() || null;

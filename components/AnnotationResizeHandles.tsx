@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import {
   useAnnotationActions,
   useAnnotationRecords,
@@ -363,7 +363,7 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
     highlightColorsRef.current = palette?.highlightColors ?? [];
   }, [palette?.highlightColors]);
 
-  const currentRange = useCallback((): Range | null => {
+  const currentRange = (): Range | null => {
     const root = session.root;
     if (!root) return null;
 
@@ -378,9 +378,9 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
     } catch {
       return null;
     }
-  }, [annotationId, session.root]);
+  };
 
-  const measure = useCallback(() => {
+  const measure = () => {
     const root = session.root;
     const iframe = session.frame;
     if (!root || !iframe) {
@@ -408,19 +408,23 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
       ) return previous;
       return next;
     });
-  }, [currentRange, session.frame, session.root]);
+  };
 
-  const scheduleMeasure = useCallback(() => {
+  const scheduleMeasure = () => {
     if (measureFrameRef.current !== null) return;
     measureFrameRef.current = window.requestAnimationFrame(() => {
       measureFrameRef.current = null;
       measure();
     });
-  }, [measure]);
+  };
+
+  const onScheduleMeasure = useEffectEvent(() => {
+    scheduleMeasure();
+  });
 
   useEffect(() => {
-    scheduleMeasure();
-  }, [annotations, annotationId, scheduleMeasure]);
+    onScheduleMeasure();
+  }, [annotations, annotationId, session.frame, session.root]);
 
   useEffect(() => {
     if (!session.ready) return;
@@ -430,9 +434,9 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
     const iframeWindow = iframe?.contentWindow;
     const iframeDocument = session.document;
     const visualViewport = window.visualViewport;
-    const onViewportChange = () => scheduleMeasure();
+    const onViewportChange = () => onScheduleMeasure();
     const onScroll = () => {
-      scheduleMeasure();
+      onScheduleMeasure();
       if (dragRef.current) return;
 
       setHiddenOnScroll(true);
@@ -442,7 +446,7 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
       scrollTimeoutRef.current = window.setTimeout(() => {
         scrollTimeoutRef.current = null;
         setHiddenOnScroll(false);
-        scheduleMeasure();
+        onScheduleMeasure();
       }, 150);
     };
 
@@ -474,14 +478,14 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
         scrollTimeoutRef.current = null;
       }
     };
-  }, [scheduleMeasure, session.document, session.frame, session.ready, session.root]);
+  }, [session.document, session.frame, session.ready, session.root]);
 
-  const resolvedAnnotationColorHex = useCallback(() => {
+  const resolvedAnnotationColorHex = () => {
     const annotation = annotationsRef.current.find(({ id }) => id === annotationId);
     return resolveHighlightColorHex(annotation?.color, highlightColorsRef.current);
-  }, [annotationId]);
+  };
 
-  const commitRange = useCallback((candidate: Range): Range | null => {
+  const commitRange = (candidate: Range): Range | null => {
     const root = session.root;
     const iframe = session.frame;
     const annotation = annotationsRef.current.find(({ id }) => id === annotationId);
@@ -576,7 +580,7 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
       onResize?.();
     });
     return updatedRange;
-  }, [annotationId, onResize, scheduleMeasure, session.frame, session.root, updateAnnotation]);
+  };
 
   const updateCandidateAtPoint = (clientX: number, clientY: number) => {
     const drag = dragRef.current;
@@ -613,7 +617,7 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
     });
   };
 
-  const finishPointerDrag = useCallback((commit: boolean) => {
+  const finishPointerDrag = (commit: boolean) => {
     const drag = dragRef.current;
     if (!drag) return;
 
@@ -653,7 +657,15 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
       virtualDragMarkerRef.current = false;
     }
     scheduleMeasure();
-  }, [annotationId, commitRange, nativeResizeActive, resolvedAnnotationColorHex, scheduleMeasure, session.frame]);
+  };
+
+  const onCancelPointerDrag = useEffectEvent(() => {
+    finishPointerDrag(false);
+  });
+
+  const onGetCurrentRange = useEffectEvent(() => currentRange());
+
+  const onGetAnnotationColorHex = useEffectEvent(() => resolvedAnnotationColorHex());
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>, boundary: Boundary) => {
     if ((event.pointerType === 'mouse' && event.button !== 0) || dragRef.current) return;
@@ -711,10 +723,10 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
 
   useEffect(() => {
     if (!dragging) return;
-    const cancel = () => finishPointerDrag(false);
+    const cancel = () => onCancelPointerDrag();
     window.addEventListener('blur', cancel);
     return () => window.removeEventListener('blur', cancel);
-  }, [dragging, finishPointerDrag]);
+  }, [dragging]);
 
   useEffect(() => {
     if (
@@ -732,7 +744,7 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
     const root = session.root;
     const iframe = session.frame;
     const doc = session.document;
-    const initialRange = currentRange();
+    const initialRange = onGetCurrentRange();
     if (!root || !iframe || !doc || !initialRange) {
       const resetFrame = window.requestAnimationFrame(() => setNativeSelectionReady(false));
       return () => window.cancelAnimationFrame(resetFrame);
@@ -743,20 +755,20 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
     doc.documentElement.setAttribute('data-annotation-resize-id', annotationId);
     pendingRangeRef.current = initialRange.cloneRange();
     setHighlightResizingState(doc, annotationId, true);
-    setResizePreviewHighlight(doc, initialRange, resolvedAnnotationColorHex());
+    setResizePreviewHighlight(doc, initialRange, onGetAnnotationColorHex());
     const selectionEstablished = replaceFrameSelection(iframe, initialRange);
     readyFrame = window.requestAnimationFrame(() => {
       readyFrame = null;
       if (!disposed) setNativeSelectionReady(selectionEstablished);
     });
-    scheduleMeasure();
+    onScheduleMeasure();
 
     const handleSelectionChange = () => {
       const selected = getSelectedRange(iframe, root);
       if (!selected) return;
       pendingRangeRef.current = selected;
-      setResizePreviewHighlight(doc, selected, resolvedAnnotationColorHex());
-      scheduleMeasure();
+      setResizePreviewHighlight(doc, selected, onGetAnnotationColorHex());
+      onScheduleMeasure();
     };
 
     doc.addEventListener('selectionchange', handleSelectionChange);
@@ -772,14 +784,11 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
       }
       replaceFrameSelection(iframe, null);
       pendingRangeRef.current = null;
-      scheduleMeasure();
+      onScheduleMeasure();
     };
   }, [
     annotationId,
-    currentRange,
     nativeResizeActive,
-    resolvedAnnotationColorHex,
-    scheduleMeasure,
     session.document,
     session.frame,
     session.ready,

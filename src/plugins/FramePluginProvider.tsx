@@ -2,7 +2,6 @@
 
 import {
   createContext,
-  useCallback,
   useContext,
   useEffect,
   useState,
@@ -137,13 +136,10 @@ export function useFramePlugin<TState>(plugin: FramePlugin<TState>): TState | un
   const registry = useContext(FramePluginRegistryContext);
   const pluginId = plugin.id;
 
-  const subscribe = useCallback(
-    (onStoreChange: Listener) => {
-      if (!registry) return () => undefined;
-      return registry.store.subscribe(pluginId, onStoreChange);
-    },
-    [pluginId, registry],
-  );
+  const subscribe = (onStoreChange: Listener) => {
+    if (!registry) return () => undefined;
+    return registry.store.subscribe(pluginId, onStoreChange);
+  };
 
   const getSnapshot = (): TState | undefined => {
     if (!registry || !registry.pluginIds.has(pluginId)) return undefined;
