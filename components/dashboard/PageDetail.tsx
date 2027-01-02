@@ -79,16 +79,16 @@ export default function PageDetail({
     event.preventDefault();
 
     const nextTitle = draftTitle.trim();
+    const displayTitle = nextTitle || title;
     setSavingTitle(true);
     try {
       await onSaveTitle(page.url, nextTitle);
-      setDraftTitle(nextTitle || title);
+      setDraftTitle(displayTitle);
       setEditingTitle(false);
     } catch (error) {
       alert(`Error saving title: ${error instanceof Error ? error.message : "Unknown error"}`);
-    } finally {
-      setSavingTitle(false);
     }
+    setSavingTitle(false);
   }
 
   return (

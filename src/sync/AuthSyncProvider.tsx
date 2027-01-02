@@ -5,7 +5,6 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -49,10 +48,10 @@ function SyncTriggerBridge({
 
 function SyncTriggerProvider({ children }: { readonly children: ReactNode }) {
   const syncRef = useRef<() => Promise<unknown>>(async () => undefined);
-  const handleSyncChange = useCallback((nextSync: () => Promise<unknown>) => {
+  const handleSyncChange = (nextSync: () => Promise<unknown>) => {
     syncRef.current = nextSync;
-  }, []);
-  const triggerSync = useCallback(() => syncRef.current(), []);
+  };
+  const triggerSync = () => syncRef.current();
 
   return (
     <SyncTriggerContext.Provider value={triggerSync}>
@@ -66,6 +65,26 @@ type ResolvedSession = {
   readonly session: SyncSession;
   readonly verified: boolean;
 };
+
+async function fetchSession(): Promise<ResolvedSession> {
+  const response = await fetch("/api/auth/session", {
+    cache: "no-store",
+    credentials: "same-origin",
+    headers: { accept: "application/json" },
+  });
+  if (!response.ok) {
+    throw new Error(`Session endpoint returned HTTP ${response.status}`);
+  }
+  const body = (await response.json()) as Partial<SyncSession>;
+  const identity = syncSessionForUserId(
+    typeof body.userId === "string" ? body.userId : undefined,
+  );
+  const session =
+    typeof body.username === "string" && body.username.trim()
+      ? { ...identity, username: body.username }
+      : identity;
+  return { session, verified: true };
+}
 
 export function AuthSyncProvider({ children }: { readonly children: ReactNode }) {
   const [resolved, setResolved] = useState<ResolvedSession>(() => ({
@@ -90,23 +109,7 @@ export function AuthSyncProvider({ children }: { readonly children: ReactNode })
     }
 
     try {
-      const response = await fetch("/api/auth/session", {
-        cache: "no-store",
-        credentials: "same-origin",
-        headers: { accept: "application/json" },
-      });
-      if (!response.ok) {
-        throw new Error(`Session endpoint returned HTTP ${response.status}`);
-      }
-      const body = (await response.json()) as Partial<SyncSession>;
-      const identity = syncSessionForUserId(
-        typeof body.userId === "string" ? body.userId : undefined,
-      );
-      const session =
-        typeof body.username === "string" && body.username.trim()
-          ? { ...identity, username: body.username }
-          : identity;
-      return { session, verified: true };
+      return await fetchSession();
     } catch (error) {
       if (
         error instanceof TypeError
@@ -142,7 +145,7 @@ export function AuthSyncProvider({ children }: { readonly children: ReactNode })
     return next.session;
   }, [applySession, loadSession]);
 
-  const resetLocalSync = useCallback(async (): Promise<void> => {
+  const resetLocalSync = async (): Promise<void> => {
     const active = lastSessionRef.current ?? resolved.session;
     if (!active.authenticated) {
       throw new Error("Sign in before resetting local sync data.");
@@ -161,7 +164,7 @@ export function AuthSyncProvider({ children }: { readonly children: ReactNode })
 
     await resetLocalSyncStorage({ scope: active.streamId });
     window.location.reload();
-  }, [applySession, loadSession, resolved.session]);
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -193,17 +196,14 @@ export function AuthSyncProvider({ children }: { readonly children: ReactNode })
     };
   }, [applySession, loadSession, refreshSession]);
 
-  const value = useMemo<AuthSessionContextValue>(
-    () => ({
-      session: resolved.session,
-      sessionReady,
-      verified: resolved.verified,
-      sessionError,
-      refreshSession,
-      resetLocalSync,
-    }),
-    [resolved.session, resolved.verified, sessionReady, sessionError, refreshSession, resetLocalSync],
-  );
+  const value: AuthSessionContextValue = {
+    session: resolved.session,
+    sessionReady,
+    verified: resolved.verified,
+    sessionError,
+    refreshSession,
+    resetLocalSync,
+  };
 
   // Share dbName "html-annotation" with public/sw.js (attachSyncWorker) and
   // isolate per account via scope="user:<userId>". Registration is owned by

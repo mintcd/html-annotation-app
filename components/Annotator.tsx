@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { useAnnotationSession } from "../src/browser/useAnnotationSession";
 import { annotatorRouteUrlForPage } from "../src/core/frame/cacheScope";
 import {
@@ -66,20 +66,14 @@ function AnnotatorPluginBridge({
   const overlayDialog = useOverlayDialog();
   const overlayActions = useOverlayActions();
 
-  const dialog = useMemo<FrameDialogController>(
-    () => ({
-      activePluginId: overlayDialog.type === "plugin" ? overlayDialog.pluginId : null,
-      payload: overlayDialog.type === "plugin" ? overlayDialog.payload : undefined,
-      open: overlayActions.openPluginDialog,
-      close: overlayActions.closeDialog,
-    }),
-    [overlayActions.closeDialog, overlayActions.openPluginDialog, overlayDialog],
-  );
+  const dialog: FrameDialogController = {
+    activePluginId: overlayDialog.type === "plugin" ? overlayDialog.pluginId : null,
+    payload: overlayDialog.type === "plugin" ? overlayDialog.payload : undefined,
+    open: overlayActions.openPluginDialog,
+    close: overlayActions.closeDialog,
+  };
 
-  const frameHost = useMemo<FrameHostContext>(
-    () => ({ ...baseHost, dialog }),
-    [baseHost, dialog],
-  );
+  const frameHost: FrameHostContext = { ...baseHost, dialog };
 
   return (
     <FramePluginProvider host={frameHost} plugins={plugins}>
@@ -131,43 +125,25 @@ function AnnotatorWorkspace(props: AnnotatorProps) {
     openOriginal,
   } = session;
 
-  const baseHost = useMemo<BaseFrameHost>(
-    () => ({
-      frame,
-      document: frameDocument,
-      root,
-      ready,
-      error,
-      errorKind,
-      pageUrl,
-      frameUrl: iframeUrl,
-      routeUrl: annotatorRouteUrlForPage(frameSiteId, pageUrl),
-      frameStorage: {
-        siteId: frameSiteId,
-        path: frameStoragePath,
-        search: frameStorageSearch,
-      },
-      reloadFrame,
-      openInAnnotator,
-      openOriginal,
-    }),
-    [
-      frame,
-      frameDocument,
-      root,
-      ready,
-      error,
-      errorKind,
-      pageUrl,
-      iframeUrl,
-      frameSiteId,
-      frameStoragePath,
-      frameStorageSearch,
-      reloadFrame,
-      openInAnnotator,
-      openOriginal,
-    ],
-  );
+  const baseHost: BaseFrameHost = {
+    frame,
+    document: frameDocument,
+    root,
+    ready,
+    error,
+    errorKind,
+    pageUrl,
+    frameUrl: iframeUrl,
+    routeUrl: annotatorRouteUrlForPage(frameSiteId, pageUrl),
+    frameStorage: {
+      siteId: frameSiteId,
+      path: frameStoragePath,
+      search: frameStorageSearch,
+    },
+    reloadFrame,
+    openInAnnotator,
+    openOriginal,
+  };
 
   return (
     <>

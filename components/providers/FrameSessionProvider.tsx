@@ -3,7 +3,6 @@
 import {
   createContext,
   useContext,
-  useMemo,
   type ReactNode,
 } from "react";
 import type { AnnotationSession } from "../../src/browser/useAnnotationSession";
@@ -30,14 +29,11 @@ export function FrameSessionProvider({
   title,
 }: FrameSessionProviderProps) {
   const resolvedTitle = title ?? session.title;
-  const value = useMemo<FrameSessionContextValue>(
-    () => ({
-      session,
-      pageUrl,
-      title: resolvedTitle,
-    }),
-    [pageUrl, resolvedTitle, session],
-  );
+  const value: FrameSessionContextValue = {
+    session,
+    pageUrl,
+    title: resolvedTitle,
+  };
 
   return (
     <FrameSessionContext.Provider value={value}>

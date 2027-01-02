@@ -3,7 +3,6 @@
 import {
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type RefCallback,
@@ -194,6 +193,30 @@ function escapeAttrValue(value: string): string {
   return esc ? esc(value) : value.replace(/["\\]/g, "\\$&");
 }
 
+function translatedHighlightRect(id: string, activeDocument: Document, frame: HTMLIFrameElement | null) {
+  try {
+    const rect = highlightBoundingRect(id, activeDocument);
+    const iframeBounds = frame?.getBoundingClientRect();
+    const left = rect.left + (iframeBounds?.left ?? 0);
+    const top = rect.top + (iframeBounds?.top ?? 0);
+    const translated = new DOMRect(left, top, rect.width, rect.height);
+
+    if (
+      iframeBounds
+      && (translated.bottom < iframeBounds.top
+        || translated.top > iframeBounds.bottom
+        || translated.right < iframeBounds.left
+        || translated.left > iframeBounds.right)
+    ) {
+      return null;
+    }
+
+    return translated;
+  } catch {
+    return null;
+  }
+}
+
 export function useAnnotationSession({
   pageId,
   pageUrl,
@@ -221,10 +244,7 @@ export function useAnnotationSession({
     async () => undefined,
   );
 
-  const livePage = useMemo(
-    () => (livePageQuery.rows[0] ? pageFromRow(livePageQuery.rows[0]) : undefined),
-    [livePageQuery.rows],
-  );
+  const livePage = livePageQuery.rows[0] ? pageFromRow(livePageQuery.rows[0]) : undefined;
   const initialStoredTitle = storedPageTitle(initialTitle);
   const persistedTitle = livePage ? storedPageTitle(livePage.title) : initialStoredTitle;
   const title = persistedTitle || discoveredTitle;
@@ -283,25 +303,22 @@ export function useAnnotationSession({
     frameLoadIdRef.current++;
     disposeDocumentSession();
 
-    async function loadFrameSource() {
-      try {
-        await ensureFrameCacheReady();
+    void ensureFrameCacheReady()
+      .then(() => {
         if (!cancelled) setLoadedFrameSource({ requestUrl: iframeUrl, sourceUrl: iframeUrl });
-      } catch (error) {
-        if (!cancelled) {
-          setSnapshot((previous) => ({
-            ...previous,
-            document: null,
-            root: null,
-            ready: false,
-            error: error instanceof Error ? error.message : "Failed to prepare the page frame.",
-            errorKind: "document",
-          }));
-        }
-      }
-    }
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setSnapshot((previous) => ({
+          ...previous,
+          document: null,
+          root: null,
+          ready: false,
+          error: error instanceof Error ? error.message : "Failed to prepare the page frame.",
+          errorKind: "document",
+        }));
+      });
 
-    void loadFrameSource();
     return () => {
       cancelled = true;
     };
@@ -425,15 +442,12 @@ export function useAnnotationSession({
     };
   }, [disposeDocumentSession]);
 
-  const reportFrameError = useCallback(
-    (message = "Failed to load page", kind: Exclude<FrameErrorKind, null> = "frameLoad") => {
-      frameLoadIdRef.current++;
-      clearDocumentSnapshot(message, kind);
-    },
-    [clearDocumentSnapshot],
-  );
+  const reportFrameError = (message = "Failed to load page", kind: Exclude<FrameErrorKind, null> = "frameLoad") => {
+    frameLoadIdRef.current++;
+    clearDocumentSnapshot(message, kind);
+  };
 
-  const reloadFrame = useCallback(async () => {
+  const reloadFrame = async () => {
     frameLoadIdRef.current++;
     clearDocumentSnapshot("", null);
 
@@ -451,318 +465,254 @@ export function useAnnotationSession({
         errorKind: "document",
       }));
     }
-  }, [clearDocumentSnapshot, iframeUrl]);
+  };
 
-  const openInAnnotator = useCallback(
-    async (href: string) => {
-      if (activeDocument && navigateToFrameFragment(activeDocument, href, pageUrl, window)) {
-        return;
-      }
+  const openInAnnotator = async (href: string) => {
+    if (activeDocument && navigateToFrameFragment(activeDocument, href, pageUrl, window)) {
+      return;
+    }
 
-      const normalized = normalizeUrl(href);
-      await ensurePage(db, normalized, "");
+    const normalized = normalizeUrl(href);
+    await ensurePage(db, normalized, "");
 
-      const sourceUrl = new URL(href);
-      const website = await getOrCreateWebsite(db, sourceUrl.origin);
-      await ensureWebsiteAvailableForRoute(website, sync);
-      window.location.href = toAnnotatorPath(website.id, href, normalized);
-    },
-    [activeDocument, db, pageUrl, sync],
-  );
+    const sourceUrl = new URL(href);
+    const website = await getOrCreateWebsite(db, sourceUrl.origin);
+    await ensureWebsiteAvailableForRoute(website, sync);
+    window.location.href = toAnnotatorPath(website.id, href, normalized);
+  };
 
-  const openOriginal = useCallback((href: string) => {
+  const openOriginal = (href: string) => {
     window.open(href, "_blank", "noopener");
-  }, []);
+  };
 
-  const persistAnchorRepairs = useCallback(
-    (repairs: readonly AnnotationAnchorRepair[]) => {
-      if (repairs.length === 0) return;
-      void (async () => {
-        for (const { annotation, resolvedPosition } of repairs) {
-          try {
-            await updateAnnotation(db, annotation.id, {
-              position: resolvedPosition,
-              updatedAt: annotation.updated_at,
-            });
-          } catch (error) {
-            console.error(`Failed to persist annotation anchor ${annotation.id}:`, error);
-          }
-        }
-      })();
-    },
-    [db],
-  );
-
-  const applyAnnotations = useCallback(
-    async (annotations: Annotation[], resolveColor?: (color: string) => string) => {
-      const root = activeRoot;
-      if (!root) return;
-      const contentRoot = root;
-
-      disposeAnnotationMatching();
-      if (annotations.length === 0) return;
-
-      const loadId = frameLoadIdRef.current;
-      const byId = new Map(annotations.map((ann) => [ann.id, ann]));
-      let lastFailures: readonly AnnotationHighlightFailure[] = [];
-      let observer: MutationObserver | null = null;
-      let retryTimer: number | null = null;
-      let idleTimer: number | null = null;
-      let maxTimer: number | null = null;
-      let disposed = false;
-
-      const clearTimer = (ref: "retry" | "idle" | "max") => {
-        if (ref === "retry" && retryTimer !== null) {
-          window.clearTimeout(retryTimer);
-          retryTimer = null;
-        }
-        if (ref === "idle" && idleTimer !== null) {
-          window.clearTimeout(idleTimer);
-          idleTimer = null;
-        }
-        if (ref === "max" && maxTimer !== null) {
-          window.clearTimeout(maxTimer);
-          maxTimer = null;
-        }
-      };
-
-      const cleanup = () => {
-        disposed = true;
-        observer?.disconnect();
-        observer = null;
-        clearTimer("retry");
-        clearTimer("idle");
-        clearTimer("max");
-        if (annotationMatchCleanupRef.current === cleanup) {
-          annotationMatchCleanupRef.current = null;
-        }
-      };
-
-      const initialResult = highlightAnnotations(annotations, contentRoot, {
-        logFailures: false,
-        resolveColor,
-      });
-      persistAnchorRepairs(initialResult.anchorRepairs);
-      lastFailures = initialResult.failed;
-
-      const initialTransition = startMatchBatch(matchStateRef.current, {
-        annotationIds: annotations.map((a) => a.id),
-        matchedIds: initialResult.matched.map((a) => a.id),
-        now: Date.now(),
-      });
-      matchStateRef.current = initialTransition.state;
-      const generation = initialTransition.state.generation;
-
-      const isCurrent = () =>
-        !disposed
-        && matchStateRef.current.generation === generation
-        && frameLoadIdRef.current === loadId
-        && contentRoot.isConnected;
-
-      const observe = () => {
-        if (!observer || !isCurrent() || matchStateRef.current.status !== "watching") return;
+  const persistAnchorRepairs = (repairs: readonly AnnotationAnchorRepair[]) => {
+    if (repairs.length === 0) return;
+    void (async () => {
+      for (const { annotation, resolvedPosition } of repairs) {
         try {
-          observer.observe(contentRoot, {
-            childList: true,
-            subtree: true,
-            characterData: true,
-            attributes: true,
-            attributeFilter: MATCH_MUTATION_ATTRIBUTES,
+          await updateAnnotation(db, annotation.id, {
+            position: resolvedPosition,
+            updatedAt: annotation.updated_at,
           });
         } catch (error) {
-          console.warn("Annotation recovery observer failed:", error);
-          const done = finalizeMatchBatch(matchStateRef.current);
-          matchStateRef.current = done.state;
-          runCommands(done.commands);
+          console.error(`Failed to persist annotation anchor ${annotation.id}:`, error);
         }
-      };
+      }
+    })();
+  };
 
-      const runRetry = () => {
-        if (!isCurrent() || matchStateRef.current.status !== "watching") return;
-        observer?.disconnect();
-        const pendingAnnotations = matchStateRef.current.pendingIds
-          .map((id) => byId.get(id))
-          .filter((ann): ann is Annotation => ann !== undefined);
+  const applyAnnotations = async (annotations: Annotation[], resolveColor?: (color: string) => string) => {
+    const root = activeRoot;
+    if (!root) return;
+    const contentRoot = root;
 
-        const result = highlightAnnotations(pendingAnnotations, contentRoot, {
-          logFailures: false,
-          resolveColor,
+    disposeAnnotationMatching();
+    if (annotations.length === 0) return;
+
+    const loadId = frameLoadIdRef.current;
+    const byId = new Map(annotations.map((ann) => [ann.id, ann]));
+    let lastFailures: readonly AnnotationHighlightFailure[] = [];
+    let observer: MutationObserver | null = null;
+    let retryTimer: number | null = null;
+    let idleTimer: number | null = null;
+    let maxTimer: number | null = null;
+    let disposed = false;
+
+    const clearTimer = (ref: "retry" | "idle" | "max") => {
+      if (ref === "retry" && retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+      if (ref === "idle" && idleTimer !== null) {
+        window.clearTimeout(idleTimer);
+        idleTimer = null;
+      }
+      if (ref === "max" && maxTimer !== null) {
+        window.clearTimeout(maxTimer);
+        maxTimer = null;
+      }
+    };
+
+    const cleanup = () => {
+      disposed = true;
+      observer?.disconnect();
+      observer = null;
+      clearTimer("retry");
+      clearTimer("idle");
+      clearTimer("max");
+      if (annotationMatchCleanupRef.current === cleanup) {
+        annotationMatchCleanupRef.current = null;
+      }
+    };
+
+    const initialResult = highlightAnnotations(annotations, contentRoot, {
+      logFailures: false,
+      resolveColor,
+    });
+    persistAnchorRepairs(initialResult.anchorRepairs);
+    lastFailures = initialResult.failed;
+
+    const initialTransition = startMatchBatch(matchStateRef.current, {
+      annotationIds: annotations.map((a) => a.id),
+      matchedIds: initialResult.matched.map((a) => a.id),
+      now: Date.now(),
+    });
+    matchStateRef.current = initialTransition.state;
+    const generation = initialTransition.state.generation;
+
+    const isCurrent = () =>
+      !disposed
+      && matchStateRef.current.generation === generation
+      && frameLoadIdRef.current === loadId
+      && contentRoot.isConnected;
+
+    const observe = () => {
+      if (!observer || !isCurrent() || matchStateRef.current.status !== "watching") return;
+      try {
+        observer.observe(contentRoot, {
+          childList: true,
+          subtree: true,
+          characterData: true,
+          attributes: true,
+          attributeFilter: MATCH_MUTATION_ATTRIBUTES,
         });
-        persistAnchorRepairs(result.anchorRepairs);
-        lastFailures = result.failed;
-
-        const next = recordRetryAttempt(matchStateRef.current, {
-          generation,
-          newlyMatchedIds: result.matched.map((a) => a.id),
-          now: Date.now(),
-        });
-        matchStateRef.current = next.state;
-        runCommands(next.commands);
-        if (next.state.status === "watching") observe();
-      };
-
-      const runFinalize = () => {
-        if (!isCurrent() || matchStateRef.current.status !== "watching") return;
-        runRetry();
-        if (!isCurrent() || matchStateRef.current.status !== "watching") return;
+      } catch (error) {
+        console.warn("Annotation recovery observer failed:", error);
         const done = finalizeMatchBatch(matchStateRef.current);
         matchStateRef.current = done.state;
         runCommands(done.commands);
-      };
+      }
+    };
 
-      const runCommands = (commands: readonly MatchBatchCommand[]) => {
-        for (const cmd of commands) {
-          if (cmd.type === "scheduleRetry") {
-            clearTimer("retry");
-            retryTimer = window.setTimeout(() => {
-              retryTimer = null;
-              runRetry();
-            }, cmd.delayMs);
-          } else if (cmd.type === "scheduleIdleFinalize") {
-            clearTimer("idle");
-            idleTimer = window.setTimeout(() => {
-              idleTimer = null;
-              runFinalize();
-            }, cmd.delayMs);
-          } else if (cmd.type === "scheduleMaxFinalize") {
-            clearTimer("max");
-            maxTimer = window.setTimeout(() => {
-              maxTimer = null;
-              runFinalize();
-            }, cmd.delayMs);
-          } else if (cmd.type === "finalize") {
-            if (cmd.unmatchedIds.length > 0) {
-              reportUnmatchedAnnotations(lastFailures);
-            }
-            cleanup();
-          }
-        }
-      };
-
-      annotationMatchCleanupRef.current = cleanup;
-      runCommands(initialTransition.commands);
+    const runRetry = () => {
       if (!isCurrent() || matchStateRef.current.status !== "watching") return;
+      observer?.disconnect();
+      const pendingAnnotations = matchStateRef.current.pendingIds
+        .map((id) => byId.get(id))
+        .filter((ann): ann is Annotation => ann !== undefined);
 
-      observer = new MutationObserver((mutations) => {
-        if (!isCurrent() || matchStateRef.current.status !== "watching") return;
-        if (!mutations.some(isMeaningfulAnnotationMutation)) return;
-        const next = handleRelevantMutation(matchStateRef.current, Date.now());
-        matchStateRef.current = next.state;
-        runCommands(next.commands);
+      const result = highlightAnnotations(pendingAnnotations, contentRoot, {
+        logFailures: false,
+        resolveColor,
       });
-      observe();
-    },
-    [activeRoot, disposeAnnotationMatching, persistAnchorRepairs],
-  );
+      persistAnchorRepairs(result.anchorRepairs);
+      lastFailures = result.failed;
 
-  const removeHighlight = useCallback(
-    (id: string) => {
-      if (activeRoot) removeHighlightRooted(activeRoot, id);
-    },
-    [activeRoot],
-  );
-
-  const updateHighlightColor = useCallback(
-    (id: string, color: string) => {
-      if (!activeRoot) return;
-      const escaped = escapeAttrValue(id);
-      const spans = activeRoot.querySelectorAll<HTMLSpanElement>(
-        `span.highlighted-text[data-highlight-id="${escaped}"]`,
-      );
-      spans.forEach((span) => {
-        span.style.backgroundColor = color;
-        span.style.setProperty("--highlight-color", color);
+      const next = recordRetryAttempt(matchStateRef.current, {
+        generation,
+        newlyMatchedIds: result.matched.map((a) => a.id),
+        now: Date.now(),
       });
-    },
-    [activeRoot],
-  );
+      matchStateRef.current = next.state;
+      runCommands(next.commands);
+      if (next.state.status === "watching") observe();
+    };
 
-  const scrollToHighlight = useCallback(
-    (id: string) => {
-      if (!activeRoot) return;
-      try {
-        const escaped = escapeAttrValue(id);
-        const span = activeRoot.querySelector<HTMLSpanElement>(
-          `[data-highlight-id="${escaped}"]`,
-        );
-        if (span) span.scrollIntoView({ behavior: "instant", block: "center" });
-      } catch {
-        // Ignore scroll errors on detached iframes.
-      }
-    },
-    [activeRoot],
-  );
+    const runFinalize = () => {
+      if (!isCurrent() || matchStateRef.current.status !== "watching") return;
+      runRetry();
+      if (!isCurrent() || matchStateRef.current.status !== "watching") return;
+      const done = finalizeMatchBatch(matchStateRef.current);
+      matchStateRef.current = done.state;
+      runCommands(done.commands);
+    };
 
-  const getHighlightRect = useCallback(
-    (id: string): DOMRect | null => {
-      if (!activeDocument) return null;
-      try {
-        const rect = highlightBoundingRect(id, activeDocument);
-        const iframeBounds = attachedFrameRef.current?.getBoundingClientRect();
-        const left = rect.left + (iframeBounds?.left ?? 0);
-        const top = rect.top + (iframeBounds?.top ?? 0);
-        const translated = new DOMRect(left, top, rect.width, rect.height);
-
-        if (
-          iframeBounds
-          && (translated.bottom < iframeBounds.top
-            || translated.top > iframeBounds.bottom
-            || translated.right < iframeBounds.left
-            || translated.left > iframeBounds.right)
-        ) {
-          return null;
+    const runCommands = (commands: readonly MatchBatchCommand[]) => {
+      for (const cmd of commands) {
+        if (cmd.type === "scheduleRetry") {
+          clearTimer("retry");
+          retryTimer = window.setTimeout(() => {
+            retryTimer = null;
+            runRetry();
+          }, cmd.delayMs);
+        } else if (cmd.type === "scheduleIdleFinalize") {
+          clearTimer("idle");
+          idleTimer = window.setTimeout(() => {
+            idleTimer = null;
+            runFinalize();
+          }, cmd.delayMs);
+        } else if (cmd.type === "scheduleMaxFinalize") {
+          clearTimer("max");
+          maxTimer = window.setTimeout(() => {
+            maxTimer = null;
+            runFinalize();
+          }, cmd.delayMs);
+        } else if (cmd.type === "finalize") {
+          if (cmd.unmatchedIds.length > 0) {
+            reportUnmatchedAnnotations(lastFailures);
+          }
+          cleanup();
         }
-
-        return translated;
-      } catch {
-        return null;
       }
-    },
-    [activeDocument],
-  );
+    };
 
-  return useMemo(
-    () => ({
-      frame: snapshot.frame,
-      document: activeDocument,
-      root: activeRoot,
-      ready: activeReady,
-      error: activeError,
-      errorKind: activeErrorKind,
-      title,
-      framePath: framePathFromUrl(iframeUrl),
-      frameSourceUrl,
-      attachFrame,
-      reportFrameError,
-      reloadFrame,
-      openInAnnotator,
-      openOriginal,
-      applyAnnotations,
-      removeHighlight,
-      updateHighlightColor,
-      scrollToHighlight,
-      getHighlightRect,
-    }),
-    [
-      snapshot.frame,
-      activeDocument,
-      activeRoot,
-      activeReady,
-      activeError,
-      activeErrorKind,
-      title,
-      iframeUrl,
-      frameSourceUrl,
-      attachFrame,
-      reportFrameError,
-      reloadFrame,
-      openInAnnotator,
-      openOriginal,
-      applyAnnotations,
-      removeHighlight,
-      updateHighlightColor,
-      scrollToHighlight,
-      getHighlightRect,
-    ],
-  );
+    annotationMatchCleanupRef.current = cleanup;
+    runCommands(initialTransition.commands);
+    if (!isCurrent() || matchStateRef.current.status !== "watching") return;
+
+    observer = new MutationObserver((mutations) => {
+      if (!isCurrent() || matchStateRef.current.status !== "watching") return;
+      if (!mutations.some(isMeaningfulAnnotationMutation)) return;
+      const next = handleRelevantMutation(matchStateRef.current, Date.now());
+      matchStateRef.current = next.state;
+      runCommands(next.commands);
+    });
+    observe();
+  };
+
+  const removeHighlight = (id: string) => {
+    if (activeRoot) removeHighlightRooted(activeRoot, id);
+  };
+
+  const updateHighlightColor = (id: string, color: string) => {
+    if (!activeRoot) return;
+    const escaped = escapeAttrValue(id);
+    const spans = activeRoot.querySelectorAll<HTMLSpanElement>(
+      `span.highlighted-text[data-highlight-id="${escaped}"]`,
+    );
+    spans.forEach((span) => {
+      span.style.backgroundColor = color;
+      span.style.setProperty("--highlight-color", color);
+    });
+  };
+
+  const scrollToHighlight = (id: string) => {
+    if (!activeRoot) return;
+    try {
+      const escaped = escapeAttrValue(id);
+      const span = activeRoot.querySelector<HTMLSpanElement>(
+        `[data-highlight-id="${escaped}"]`,
+      );
+      if (span) span.scrollIntoView({ behavior: "instant", block: "center" });
+    } catch {
+      // Ignore scroll errors on detached iframes.
+    }
+  };
+
+  const getHighlightRect = (id: string): DOMRect | null => {
+    if (!activeDocument) return null;
+    return translatedHighlightRect(id, activeDocument, attachedFrameRef.current);
+  };
+
+  return {
+    frame: snapshot.frame,
+    document: activeDocument,
+    root: activeRoot,
+    ready: activeReady,
+    error: activeError,
+    errorKind: activeErrorKind,
+    title,
+    framePath: framePathFromUrl(iframeUrl),
+    frameSourceUrl,
+    attachFrame,
+    reportFrameError,
+    reloadFrame,
+    openInAnnotator,
+    openOriginal,
+    applyAnnotations,
+    removeHighlight,
+    updateHighlightColor,
+    scrollToHighlight,
+    getHighlightRect,
+  };
 }

@@ -1,6 +1,8 @@
 import { defineConfig } from "vite";
 import vinext, { type NextConfig } from "vinext";
 import { cloudflare } from "@cloudflare/vite-plugin";
+import babel from "@rolldown/plugin-babel";
+import { reactCompilerPreset } from "@vitejs/plugin-react";
 import { VitePWA } from 'vite-plugin-pwa';
 
 export const nextConfig = {
@@ -31,6 +33,7 @@ export default defineConfig({
   },
   plugins: [
     vinext(),
+    babel({ presets: [reactCompilerPreset()] }),
     cloudflare({
       viteEnvironment: {
         name: "rsc",

@@ -33,8 +33,11 @@
     "workbox-strategies": "^7.4.1"
   },
   "devDependencies": {
+    "@babel/core": "^7.29.21",
     "@cloudflare/vite-plugin": "^1.65.0",
     "@next/eslint-plugin-next": "16.1.6",
+    "@rolldown/plugin-babel": "^0.3.2",
+    "@types/babel__core": "^7.20.5",
     "@types/cors": "^2.8.17",
     "@types/jsdom": "^30.0.0",
     "@types/node": "^20",
@@ -43,6 +46,7 @@
     "@vinext/cloudflare": "^1.2.0",
     "@vitejs/plugin-react": "^6.0.3",
     "@vitejs/plugin-rsc": "^0.5.38",
+    "babel-plugin-react-compiler": "^1.0.0",
     "baseline-browser-mapping": "^2.11.0",
     "eslint": "^9",
     "eslint-import-resolver-node": "^0.3.9",

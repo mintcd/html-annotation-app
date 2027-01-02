@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useClickOutside, useMobile } from "../src/hooks";
 import {
@@ -118,57 +118,39 @@ export function ReadAloudBar() {
     return () => window.removeEventListener("blur", handleBlur);
   }, [frameSession?.session.frame, isSettingsOpen]);
 
-  const groupedVoices = useMemo(() => {
-    const groups = new Map<string, TtsVoice[]>();
-    for (const voice of readAloud?.voices ?? []) {
-      const list = groups.get(voice.model);
-      if (list) list.push(voice);
-      else groups.set(voice.model, [voice]);
-    }
-    return Array.from(groups.entries());
-  }, [readAloud?.voices]);
-
-  const selectedVoiceOptionValue = useMemo(() => {
-    if (!readAloud) return "";
-    const match = readAloud.voices.find(
-      (voice) => voice.id === readAloud.voiceId && voice.model === readAloud.model,
-    );
-    return match ? `${match.model}::${match.id}` : "";
-  }, [readAloud]);
-
-  const activeVoiceDisplay = useMemo(() => {
-    if (!readAloud) return "";
-    if (!readAloud.configured) return "Set up TTS server";
-    return formatTtsVoiceName({ id: readAloud.voiceId, model: readAloud.model });
-  }, [readAloud]);
+  const groups = new Map<string, TtsVoice[]>();
+  for (const voice of readAloud?.voices ?? []) {
+    const list = groups.get(voice.model);
+    if (list) list.push(voice);
+    else groups.set(voice.model, [voice]);
+  }
+  const groupedVoices = Array.from(groups.entries());
+  const selectedVoice = readAloud?.voices.find(
+    (voice) => voice.id === readAloud.voiceId && voice.model === readAloud.model,
+  );
+  const selectedVoiceOptionValue = selectedVoice ? `${selectedVoice.model}::${selectedVoice.id}` : "";
+  const activeVoiceDisplay = !readAloud
+    ? ""
+    : readAloud.configured
+      ? formatTtsVoiceName({ id: readAloud.voiceId, model: readAloud.model })
+      : "Set up TTS server";
 
   const progressPercent = totalSentences > 0
     ? Math.min(100, Math.round(((currentIndex + 1) / totalSentences) * 100))
     : 0;
 
-  const hostStyle = useMemo<React.CSSProperties>(() => {
-    const scale = viewportInfo.scale ?? 1;
-    if (isMobile) {
-      const bottomOffset = Math.max(
-        0,
-        viewportInfo.layoutHeight - viewportInfo.offsetTop - viewportInfo.visualHeight,
-      );
-      return {
+  const scale = viewportInfo.scale ?? 1;
+  const bottomOffset = Math.max(0, viewportInfo.layoutHeight - viewportInfo.offsetTop - viewportInfo.visualHeight);
+  const hostStyle: React.CSSProperties = isMobile
+    ? {
         bottom: bottomOffset + 78,
         left: viewportInfo.offsetLeft,
         width: viewportInfo.visualWidth,
         ...(scale !== 1
           ? { transform: `scale(${1 / scale})`, transformOrigin: "bottom center" }
           : {}),
-      };
-    }
-
-    return {
-      bottom: 16,
-      left: 0,
-      right: 0,
-    };
-  }, [isMobile, viewportInfo]);
+      }
+    : { bottom: 16, left: 0, right: 0 };
 
   const handleSaveServer = (event: React.FormEvent) => {
     event.preventDefault();

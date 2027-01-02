@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useFramePlugin } from "../FramePluginProvider.tsx";
 import { defineFramePlugin, type FrameHostContext } from "../types.ts";
 import { startHrefClickInterceptor } from "./dom.ts";
@@ -49,36 +49,27 @@ function useHrefClickPlugin(host: FrameHostContext): HrefClickPluginState {
     [openDialog],
   );
 
-  const close = useCallback(() => {
+  const close = () => {
     if (closeDialog) closeDialog();
     else setLocalHref(null);
-  }, [closeDialog]);
+  };
 
-  const openInAnnotator = useCallback(
-    async (href: string) => {
-      await hostOpenInAnnotator(href);
-      close();
-    },
-    [close, hostOpenInAnnotator],
-  );
+  const openInAnnotator = async (href: string) => {
+    await hostOpenInAnnotator(href);
+    close();
+  };
 
-  const openOriginal = useCallback(
-    (href: string) => {
-      hostOpenOriginal(href);
-      close();
-    },
-    [close, hostOpenOriginal],
-  );
+  const openOriginal = (href: string) => {
+    hostOpenOriginal(href);
+    close();
+  };
 
   useEffect(() => {
     if (!frameDocument) return;
     return startHrefClickInterceptor(frameDocument, promptHref, { sourcePageUrl: pageUrl });
   }, [frameDocument, pageUrl, promptHref]);
 
-  return useMemo(
-    () => ({ pendingHref, promptHref, close, openInAnnotator, openOriginal }),
-    [close, openInAnnotator, openOriginal, pendingHref, promptHref],
-  );
+  return { pendingHref, promptHref, close, openInAnnotator, openOriginal };
 }
 
 export const hrefClickPlugin = defineFramePlugin<HrefClickPluginState>({

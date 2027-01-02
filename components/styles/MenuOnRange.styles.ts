@@ -5,6 +5,33 @@ import {
   createContextualToolbarBaseStyles,
 } from "./contextualToolbar";
 
+function measureAnchor(range: Range, frame: HTMLIFrameElement | null): DOMRect | null {
+  try {
+    const rect = range.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) {
+      return null;
+    }
+    const iframeBounds = frame?.getBoundingClientRect();
+    const left = rect.left + (iframeBounds?.left ?? 0);
+    const top = rect.top + (iframeBounds?.top ?? 0);
+    const translated = new DOMRect(left, top, rect.width, rect.height);
+
+    if (
+      iframeBounds
+      && (translated.bottom < iframeBounds.top
+        || translated.top > iframeBounds.bottom
+        || translated.right < iframeBounds.left
+        || translated.left > iframeBounds.right)
+    ) {
+      return null;
+    }
+
+    return translated;
+  } catch {
+    return null;
+  }
+}
+
 export default function useMenuOnRangeStyles(
   ref: React.RefObject<HTMLElement | null>,
   range: Range | null,
@@ -21,32 +48,7 @@ export default function useMenuOnRangeStyles(
     }
 
     const measure = () => {
-      try {
-        const rect = range.getBoundingClientRect();
-        if (rect.width === 0 && rect.height === 0) {
-          setAnchorRect(null);
-          return;
-        }
-        const iframeBounds = frame?.getBoundingClientRect();
-        const left = rect.left + (iframeBounds?.left ?? 0);
-        const top = rect.top + (iframeBounds?.top ?? 0);
-        const translated = new DOMRect(left, top, rect.width, rect.height);
-
-        if (
-          iframeBounds
-          && (translated.bottom < iframeBounds.top
-            || translated.top > iframeBounds.bottom
-            || translated.right < iframeBounds.left
-            || translated.left > iframeBounds.right)
-        ) {
-          setAnchorRect(null);
-          return;
-        }
-
-        setAnchorRect(translated);
-      } catch {
-        setAnchorRect(null);
-      }
+      setAnchorRect(measureAnchor(range, frame));
     };
 
     const iframeWindow = frame?.contentWindow;

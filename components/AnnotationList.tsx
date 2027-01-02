@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Button } from "./design-system/button";
 import { IconButton } from "./design-system/icon-button";
 import { Latex } from "./design-system/latex";
@@ -100,7 +100,7 @@ export default function AnnotationList({
     // Only run when a different editor opens; draft edits must preserve the caret.
   }, [editingCommentId]);
 
-  const handleDeleteAnnotation = useCallback((id: string) => {
+  const handleDeleteAnnotation = (id: string) => {
     setPrompt({
       message: "Delete this highlight and its note? This action cannot be undone.",
       actions: [
@@ -119,9 +119,9 @@ export default function AnnotationList({
         { label: "Cancel", action: () => setPrompt(null), variant: "neutral" },
       ],
     });
-  }, [annotationActions, onDeleteAnnotation]);
+  };
 
-  const handleDeleteComment = useCallback((id: string) => {
+  const handleDeleteComment = (id: string) => {
     setPrompt({
       message: "Delete the note attached to this highlight?",
       actions: [
@@ -140,12 +140,12 @@ export default function AnnotationList({
         { label: "Cancel", action: () => setPrompt(null), variant: "neutral" },
       ],
     });
-  }, [annotationActions, onUpdateComment]);
+  };
 
-  const startCompactComment = useCallback((annotation: Annotation) => {
+  const startCompactComment = (annotation: Annotation) => {
     setEditingCommentId(annotation.id);
     setCommentDraft(annotation.comment || "");
-  }, [setCommentDraft, setEditingCommentId]);
+  };
 
   return (
     <div

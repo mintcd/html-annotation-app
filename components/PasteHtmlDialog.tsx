@@ -42,6 +42,11 @@ export function PasteHtmlDialog() {
 
 export default PasteHtmlDialog;
 
+async function saveErrorMessage(res: Response) {
+  const data = await res.json().catch(() => null) as { error?: string } | null;
+  return data?.error ?? `HTTP ${res.status}`;
+}
+
 function PasteHtmlModal({ error, siteId, path, search, onSuccess, onClose }: ModalProps) {
   const [html, setHtml] = useState('');
   const [saving, setSaving] = useState(false);
@@ -59,16 +64,14 @@ function PasteHtmlModal({ error, siteId, path, search, onSuccess, onClose }: Mod
         body: JSON.stringify({ site: siteId, path, search, html: trimmed }),
       });
       if (!res.ok) {
-        const data = await res.json().catch(() => null) as { error?: string } | null;
-        setSaveError(data?.error ?? `HTTP ${res.status}`);
-        return;
+        setSaveError(await saveErrorMessage(res));
+      } else {
+        onSuccess();
       }
-      onSuccess();
     } catch (e) {
       setSaveError(String(e));
-    } finally {
-      setSaving(false);
     }
+    setSaving(false);
   }
 
   const instructions = [

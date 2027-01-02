@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   isFrameOffline,
   removeFrameOffline,
@@ -21,91 +21,65 @@ export type OfflineModePluginState = {
 
 function useOfflineModePlugin(host: FrameHostContext): OfflineModePluginState {
   const { frameUrl, routeUrl, document: frameDocument } = host;
-  const [enabled, setEnabledState] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const busyRef = useRef(false);
-  const enabledRef = useRef(false);
+  const [snapshot, setSnapshot] = useState({
+    frameUrl, enabled: false, busy: false, error: null as string | null,
+  });
+  if (snapshot.frameUrl !== frameUrl) {
+    setSnapshot({ frameUrl, enabled: false, busy: false, error: null });
+  }
+  const { enabled, busy, error } = snapshot;
+  const requestRef = useRef<{ writing: boolean } | null>(null);
   const liveDocumentRef = useRef<Document | null>(frameDocument);
-
-  useEffect(() => {
-    enabledRef.current = enabled;
-  }, [enabled]);
 
   useEffect(() => {
     liveDocumentRef.current = frameDocument;
   }, [frameDocument]);
 
   useEffect(() => {
-    if (!frameUrl) {
-      setEnabledState(false);
-      setError(null);
-      return;
-    }
-
-    let active = true;
+    if (!frameUrl) return;
     const syncStatus = () => {
-      void isFrameOffline(frameUrl).then((cached) => {
-        if (active) setEnabledState(cached);
+      if (requestRef.current?.writing) return;
+      const request = { writing: false };
+      requestRef.current = request;
+      void isFrameOffline(frameUrl).then((isCached) => {
+        if (request !== requestRef.current) return;
+        setSnapshot((previous) => ({ ...previous, enabled: isCached }));
       });
     };
 
     syncStatus();
     const unsubscribe = subscribeOfflineStatus(syncStatus);
     return () => {
-      active = false;
+      requestRef.current = null;
       unsubscribe();
     };
   }, [frameUrl]);
 
-  const setEnabled = useCallback(
-    async (next: boolean) => {
-      if (!frameUrl || busyRef.current) return;
-      busyRef.current = true;
-      setBusy(true);
-      setError(null);
+  async function setEnabled(next: boolean) {
+    if (!frameUrl || requestRef.current?.writing) return;
+    const request = { writing: true };
+    requestRef.current = request;
+    setSnapshot({ frameUrl, enabled, busy: true, error: null });
 
-      try {
-        if (next) {
-          await saveFrameOffline({
-            frameUrl,
-            routeUrl,
-            liveDocument: liveDocumentRef.current,
-          });
-          setEnabledState(true);
-        } else {
-          await removeFrameOffline({ frameUrl, routeUrl });
-          setEnabledState(false);
-        }
-      } catch (caught) {
-        const message = caught instanceof Error ? caught.message : "Unable to update offline copy.";
-        setError(message);
-      } finally {
-        busyRef.current = false;
-        setBusy(false);
+    try {
+      if (next) {
+        await saveFrameOffline({ frameUrl, routeUrl, liveDocument: liveDocumentRef.current });
+      } else {
+        await removeFrameOffline({ frameUrl, routeUrl });
       }
-    },
-    [frameUrl, routeUrl],
-  );
+      if (request !== requestRef.current) return;
+      setSnapshot({ frameUrl, enabled: next, busy: false, error: null });
+    } catch (caught) {
+      if (request !== requestRef.current) return;
+      const message = caught instanceof Error ? caught.message : "Unable to update offline copy.";
+      setSnapshot({ frameUrl, enabled, busy: false, error: message });
+    }
+    requestRef.current = null;
+  }
 
-  const toggle = useCallback(async () => {
-    await setEnabled(!enabledRef.current);
-  }, [setEnabled]);
-
+  const toggle = () => setEnabled(!enabled);
   const available = Boolean(frameUrl && typeof caches !== "undefined");
-
-  return useMemo(
-    () => ({
-      enabled,
-      busy,
-      available,
-      error,
-      setEnabled,
-      toggle,
-    }),
-    [available, busy, enabled, error, setEnabled, toggle],
-  );
+  return { enabled, busy, available, error, setEnabled, toggle };
 }
 
 export const offlineModePlugin = defineFramePlugin<OfflineModePluginState>({

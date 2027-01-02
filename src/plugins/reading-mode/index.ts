@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useFramePlugin } from "../FramePluginProvider.tsx";
 import { defineFramePlugin, type FrameHostContext } from "../types.ts";
 import { applyReadingMode } from "./dom.ts";
@@ -24,20 +24,17 @@ function readInitialReadingMode(): boolean {
 }
 
 function useReadingModePlugin(host: FrameHostContext): ReadingModePluginState {
-  const [enabled, setEnabledState] = useState(readInitialReadingMode);
+  const [enabled, setEnabled] = useState(readInitialReadingMode);
   const cleanupRef = useRef<(() => void) | null>(null);
 
-  const setEnabled = useCallback((next: boolean) => {
-    setEnabledState(next);
-  }, []);
-
-  const toggle = useCallback(() => {
-    setEnabledState((previous) => !previous);
-  }, []);
+  const toggle = () => {
+    setEnabled((previous) => !previous);
+  };
 
   useEffect(() => {
+    const value = enabled ? "true" : "false";
     try {
-      window.localStorage.setItem(READING_MODE_STORAGE_KEY, enabled ? "true" : "false");
+      window.localStorage.setItem(READING_MODE_STORAGE_KEY, value);
     } catch {
       // Ignore storage failures in private browsing or restricted contexts.
     }
@@ -59,10 +56,7 @@ function useReadingModePlugin(host: FrameHostContext): ReadingModePluginState {
 
   const available = Boolean(host.document && host.root);
 
-  return useMemo(
-    () => ({ enabled, available, setEnabled, toggle }),
-    [available, enabled, setEnabled, toggle],
-  );
+  return { enabled, available, setEnabled, toggle };
 }
 
 export const readingModePlugin = defineFramePlugin<ReadingModePluginState>({

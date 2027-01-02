@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import {
   FiLayers,
   FiLock,
@@ -82,6 +82,23 @@ type WebsiteMetadataResponse = {
   logoUrl?: unknown;
 };
 
+async function postAuth(action: "login" | "signup" | "logout", credentials?: { username: string; password: string }) {
+  const response = await fetch(`/api/auth/${action}`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: {
+      accept: "application/json",
+      ...(credentials ? { "content-type": "application/json" } : {}),
+    },
+    body: credentials ? JSON.stringify(credentials) : undefined,
+  });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => ({}))) as { error?: unknown };
+    const operation = action === "logout" ? "Logout" : "Authentication";
+    throw new Error(typeof body.error === "string" ? body.error : `${operation} failed with HTTP ${response.status}`);
+  }
+}
+
 async function navigateToPage(
   rawUrl: string,
   db: AppDatabase,
@@ -149,29 +166,12 @@ function AuthDashboard({
     setAuthError(null);
 
     try {
-      const response = await fetch(`/api/auth/${mode}`, {
-        method: "POST",
-        credentials: "same-origin",
-        headers: {
-          accept: "application/json",
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ username, password }),
-      });
-      const body = (await response.json().catch(() => ({}))) as { error?: unknown };
-      if (!response.ok) {
-        throw new Error(
-          typeof body.error === "string"
-            ? body.error
-            : `Authentication failed with HTTP ${response.status}`,
-        );
-      }
+      await postAuth(mode, { username, password });
       await refreshSession();
     } catch (error) {
       setAuthError(error instanceof Error ? error.message : "Authentication failed");
-    } finally {
-      setSubmitting(false);
     }
+    setSubmitting(false);
   }
 
   return (
@@ -286,7 +286,7 @@ function AuthenticatedDashboard() {
   const [selectedColorIds, setSelectedColorIds] = useState<string[]>([]);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const collapsedGroups = useMemo(() => new Set(collapsedGroupKeys), [collapsedGroupKeys]);
+  const collapsedGroups = new Set(collapsedGroupKeys);
 
   const toggleGroupCollapsed = (groupKey: string) => {
     setCollapsedGroupKeys((previous) =>
@@ -319,10 +319,10 @@ function AuthenticatedDashboard() {
   const [offlineFrameIds, setOfflineFrameIds] = useState<ReadonlySet<string>>(() => new Set());
   const [togglingOfflineUrls, setTogglingOfflineUrls] = useState<ReadonlySet<string>>(() => new Set());
 
-  const pages = useMemo(() => pagesQuery.rows.map(pageFromRow), [pagesQuery.rows]);
-  const annotations = useMemo(() => annotationsQuery.rows.map(annotationFromRow), [annotationsQuery.rows]);
-  const pageNotes = useMemo(() => pageNotesQuery.rows.map(pageNoteFromRow), [pageNotesQuery.rows]);
-  const websites = useMemo(() => websitesQuery.rows.map(websiteFromRow), [websitesQuery.rows]);
+  const pages = pagesQuery.rows.map(pageFromRow);
+  const annotations = annotationsQuery.rows.map(annotationFromRow);
+  const pageNotes = pageNotesQuery.rows.map(pageNoteFromRow);
+  const websites = websitesQuery.rows.map(websiteFromRow);
 
   useEffect(() => {
     void ensureFrameCacheReady();
@@ -377,18 +377,14 @@ function AuthenticatedDashboard() {
     }
   }, [db, websites]);
 
-  const annotationPages = useMemo<LibraryPageSummary[]>(
-    () =>
-      composeLibraryPages({
-        pages,
-        annotations,
-        pageNotes,
-        websites,
-        siteMetadataByOrigin,
-        logoProxyUrl: websiteLogoSrc,
-      }),
-    [annotations, pageNotes, pages, siteMetadataByOrigin, websites],
-  );
+  const annotationPages: LibraryPageSummary[] = composeLibraryPages({
+    pages,
+    annotations,
+    pageNotes,
+    websites,
+    siteMetadataByOrigin,
+    logoProxyUrl: websiteLogoSrc,
+  });
 
   const dataError =
     pagesQuery.error?.message
@@ -423,19 +419,14 @@ function AuthenticatedDashboard() {
     return () => window.removeEventListener("keydown", focusSearch);
   }, [selectedUrl]);
 
-  const websitesByOrigin = useMemo(() => {
-    const map = new Map<string, Website>();
-    for (const website of websites) {
-      const origin = originForUrl(website.origin);
-      if (origin && !map.has(origin)) map.set(origin, website);
-    }
-    return map;
-  }, [websites]);
+  const websitesByOrigin = new Map<string, Website>();
+  for (const website of websites) {
+    const origin = originForUrl(website.origin);
+    if (origin && !websitesByOrigin.has(origin)) websitesByOrigin.set(origin, website);
+  }
 
-  const offlinePageUrls = useMemo(() => {
-    const urls = new Set<string>();
-    if (offlineFrameIds.size === 0) return urls;
-
+  const offlinePageUrls = new Set<string>();
+  if (offlineFrameIds.size > 0) {
     const appOrigin = typeof window !== "undefined" ? window.location.origin : "http://localhost";
     for (const page of pages) {
       const origin = originForUrl(page.url);
@@ -445,37 +436,22 @@ function AuthenticatedDashboard() {
 
       const frameUrl = scopedFrameUrlForPage(website.id, page.url, auth.session.userId, appOrigin);
       if (offlineFrameIds.has(stableFrameId(frameUrl))) {
-        urls.add(normalizeUrl(page.url));
+        offlinePageUrls.add(normalizeUrl(page.url));
       }
     }
-    return urls;
-  }, [auth.session.userId, offlineFrameIds, pages, websites, websitesByOrigin]);
+  }
 
-  const activeColorIds = useMemo(() => {
-    if (selectedColorIds.length === 0) return selectedColorIds;
-    const validIds = new Set(highlightColors.data.map((entry) => entry.id));
-    return selectedColorIds.filter((id) => validIds.has(id));
-  }, [highlightColors.data, selectedColorIds]);
-
-  const pagesByUrl = useMemo(
-    () => indexPagesByNormalizedUrl(annotationPages),
-    [annotationPages],
-  );
-  const filteredPages = useMemo(
-    () =>
-      filterLibraryPagesWithOptions(annotationPages, {
-        searchQuery,
-        offlineOnly,
-        hasNoteOnly,
-        colorIds: activeColorIds,
-        offlinePageUrls,
-      }),
-    [activeColorIds, annotationPages, hasNoteOnly, offlineOnly, offlinePageUrls, searchQuery],
-  );
-  const groupedPages = useMemo(
-    () => groupLibraryPages(filteredPages, groupBy, sortBy, nowMs),
-    [filteredPages, groupBy, nowMs, sortBy],
-  );
+  const validIds = new Set(highlightColors.data.map((entry) => entry.id));
+  const activeColorIds = selectedColorIds.filter((id) => validIds.has(id));
+  const pagesByUrl = indexPagesByNormalizedUrl(annotationPages);
+  const filteredPages = filterLibraryPagesWithOptions(annotationPages, {
+    searchQuery,
+    offlineOnly,
+    hasNoteOnly,
+    colorIds: activeColorIds,
+    offlinePageUrls,
+  });
+  const groupedPages = groupLibraryPages(filteredPages, groupBy, sortBy, nowMs);
 
   function toggleColorFilter(colorId: string) {
     setSelectedColorIds((previous) =>
@@ -540,13 +516,12 @@ function AuthenticatedDashboard() {
       }
     } catch (error) {
       alert(`Error deleting page: ${error instanceof Error ? error.message : "Unknown error"}`);
-    } finally {
-      setDeletingPages((previous) => {
-        const next = new Set(previous);
-        next.delete(pageUrl);
-        return next;
-      });
     }
+    setDeletingPages((previous) => {
+      const next = new Set(previous);
+      next.delete(pageUrl);
+      return next;
+    });
   }
 
   function deleteAnnotation(pageUrl: string, annotationId: string) {
@@ -593,9 +568,10 @@ function AuthenticatedDashboard() {
     const edit = editingComment;
     setEditingComment(null);
 
+    const comment = edit.comment.trim() || null;
     try {
       await updateAnnotation(db, edit.annotationId, {
-        comment: edit.comment.trim() || null,
+        comment,
         updatedAt: syncTimestamp(),
       });
     } catch (error) {
@@ -651,53 +627,59 @@ function AuthenticatedDashboard() {
     await syncStatusHook.sync();
   }
 
+  async function updateOfflineAvailability(normalized: string) {
+    const origin = originForUrl(normalized);
+    const pageRow = pages.find((item) => normalizeUrl(item.url) === normalized);
+    const website = (pageRow?.website_id ? websites.find((item) => item.id === pageRow.website_id) : undefined)
+      ?? (origin ? websitesByOrigin.get(origin) : undefined)
+      ?? (origin ? await findWebsiteByOrigin(db, origin) : undefined);
+
+    if (!website) {
+      throw new Error("Website metadata is not available for this page yet.");
+    }
+
+    const frameUrl = scopedFrameUrlForPage(website.id, normalized, auth.session.userId);
+    const routeUrl = annotatorRouteUrlForPage(website.id, normalized);
+
+    if (offlinePageUrls.has(normalized)) {
+      await removeFrameOffline({ frameUrl, routeUrl });
+    } else {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        throw new Error("Connect to the internet to save this webpage offline.");
+      }
+      await saveFrameOffline({ frameUrl, routeUrl });
+    }
+    setOfflineFrameIds(await listOfflineFrameIds());
+  }
+
   async function togglePageOffline(pageUrl: string) {
     const normalized = normalizeUrl(pageUrl);
     if (togglingOfflineUrls.has(normalized)) return;
 
     setTogglingOfflineUrls((previous) => new Set(previous).add(normalized));
     try {
-      const origin = originForUrl(normalized);
-      const pageRow = pages.find((item) => normalizeUrl(item.url) === normalized);
-      const website = (pageRow?.website_id ? websites.find((item) => item.id === pageRow.website_id) : undefined)
-        ?? (origin ? websitesByOrigin.get(origin) : undefined)
-        ?? (origin ? await findWebsiteByOrigin(db, origin) : undefined);
-
-      if (!website) {
-        throw new Error("Website metadata is not available for this page yet.");
-      }
-
-      const frameUrl = scopedFrameUrlForPage(website.id, normalized, auth.session.userId);
-      const routeUrl = annotatorRouteUrlForPage(website.id, normalized);
-
-      if (offlinePageUrls.has(normalized)) {
-        await removeFrameOffline({ frameUrl, routeUrl });
-      } else {
-        if (typeof navigator !== "undefined" && navigator.onLine === false) {
-          throw new Error("Connect to the internet to save this webpage offline.");
-        }
-        await saveFrameOffline({ frameUrl, routeUrl });
-      }
-      setOfflineFrameIds(await listOfflineFrameIds());
+      await updateOfflineAvailability(normalized);
     } catch (error) {
       alert(
         `Error updating offline availability: ${
           error instanceof Error ? error.message : "Unknown error"
         }`,
       );
-    } finally {
-      setTogglingOfflineUrls((previous) => {
-        const next = new Set(previous);
-        next.delete(normalized);
-        return next;
-      });
     }
+    setTogglingOfflineUrls((previous) => {
+      const next = new Set(previous);
+      next.delete(normalized);
+      return next;
+    });
   }
 
   async function saveAndNavigateToPage(rawUrl: string) {
     try {
       const absoluteUrl = toAbsoluteUrl(rawUrl);
-      if (!absoluteUrl) throw new Error("Please enter a valid URL");
+      if (!absoluteUrl) {
+        alert("Error opening page: Please enter a valid URL");
+        return;
+      }
       const normalized = normalizeUrl(absoluteUrl);
 
       if (offlinePageUrls.has(normalized)) {
@@ -726,27 +708,12 @@ function AuthenticatedDashboard() {
     setSignOutError(null);
 
     try {
-      const response = await fetch("/api/auth/logout", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { accept: "application/json" },
-      });
-
-      const body = (await response.json().catch(() => ({}))) as { error?: unknown };
-      if (!response.ok) {
-        throw new Error(
-          typeof body.error === "string"
-            ? body.error
-            : `Logout failed with HTTP ${response.status}`,
-        );
-      }
-
+      await postAuth("logout");
       await auth.refreshSession();
     } catch (error) {
       setSignOutError(error instanceof Error ? error.message : "Unable to log out");
-    } finally {
-      setSigningOut(false);
     }
+    setSigningOut(false);
   }
 
   const libraryQueries = [pagesQuery, annotationsQuery, pageNotesQuery, websitesQuery];
@@ -761,11 +728,11 @@ function AuthenticatedDashboard() {
     || (syncStatus === "syncing" && !syncStatusHook.status.lastSyncedAt)
     || highlightColors.loading;
 
-  useEffect(() => {
-    if (selectedUrl && pagesQuery.status === "ready" && annotationsQuery.status === "ready" && !selectedPage) {
-      setSelectedUrl(null);
-    }
-  }, [annotationsQuery.status, pagesQuery.status, selectedPage, selectedUrl]);
+  // A partial local snapshot can temporarily omit the selected page.
+  if (selectedUrl && !selectedPage && pagesQuery.status === "ready" && pagesQuery.complete
+    && annotationsQuery.status === "ready" && annotationsQuery.complete) {
+    setSelectedUrl(null);
+  }
 
   return (
     <div className="dashboard-shell">

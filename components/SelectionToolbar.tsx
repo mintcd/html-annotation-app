@@ -54,10 +54,10 @@ export default function SelectionToolbar() {
     colorPickerOpenRef.current = isColorPickerOpen;
   }, [isColorPickerOpen]);
 
-  const closeColorPicker = useCallback(() => {
+  const closeColorPicker = () => {
     setColorPickerForRange(null);
     colorButtonRef.current?.focus();
-  }, []);
+  };
 
   const handleOpenColorPicker = (event: React.MouseEvent<HTMLButtonElement>) => {
     if (!range || highlightColors.length === 0) return;
@@ -316,11 +316,11 @@ export function useAnnotationSelection(
     handleSelectionChanging,
   ]);
 
-  const dismissSelection = useCallback(() => {
+  const dismissSelection = () => {
     const iframeWin = session.frame?.contentWindow;
     iframeWin?.getSelection()?.removeAllRanges();
     updateRange(null);
-  }, [session.frame, updateRange]);
+  };
 
   function createHighlight(options: CreateHighlightOptions = {}) {
     if (!range) return;

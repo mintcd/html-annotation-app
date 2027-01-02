@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { FormEvent, forwardRef, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { FormEvent, forwardRef, useEffect, useRef, useState, type RefObject } from "react";
 import {
   FiArrowRight,
   FiCalendar,
@@ -180,7 +180,7 @@ export default function PageLibrary({
   const activeSortLabel =
     SORT_OPTIONS.find((option) => option.value === sortBy)?.label ?? "Latest update";
 
-  const selectedColorSet = useMemo(() => new Set(selectedColorIds), [selectedColorIds]);
+  const selectedColorSet = new Set(selectedColorIds);
 
   const renderPageDots = (page: AnnotationPage) => {
     const colorIds = pageDistinctColorIds(page.annotations).slice(0, 4);
@@ -758,16 +758,16 @@ const DashboardSettingsWindow = forwardRef<HTMLDivElement, DashboardSettingsWind
         return;
       }
 
-      setBusyId(editingId ?? color);
+      const id = editingId ?? undefined;
+      setBusyId(id ?? color);
       setFormError(null);
       try {
-        await onSaveHighlightColor({ id: editingId ?? undefined, color, semantics });
+        await onSaveHighlightColor({ id, color, semantics });
         resetDraft();
       } catch (error) {
         setFormError(error instanceof Error ? error.message : 'Unable to save color.');
-      } finally {
-        setBusyId(null);
       }
+      setBusyId(null);
     }
 
     async function deleteColor(id: string) {
@@ -780,9 +780,8 @@ const DashboardSettingsWindow = forwardRef<HTMLDivElement, DashboardSettingsWind
         if (editingId === id) resetDraft();
       } catch (error) {
         setFormError(error instanceof Error ? error.message : 'Unable to delete color.');
-      } finally {
-        setBusyId(null);
       }
+      setBusyId(null);
     }
 
     return (

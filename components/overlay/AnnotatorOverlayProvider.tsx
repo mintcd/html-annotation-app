@@ -2,10 +2,8 @@
 
 import {
   createContext,
-  useCallback,
   useContext,
   useEffect,
-  useMemo,
   useState,
   useSyncExternalStore,
   type ReactNode,
@@ -61,10 +59,7 @@ export function AnnotatorOverlayProvider({
   onStateChange,
 }: AnnotatorOverlayProviderProps) {
   const [store] = useState(() => new AnnotatorOverlayStore(initialState));
-  const value = useMemo<OverlayContextHandle>(
-    () => ({ store, actions: createOverlayActions(store) }),
-    [store],
-  );
+  const value: OverlayContextHandle = { store, actions: createOverlayActions(store) };
 
   useEffect(() => {
     if (!onStateChange) return;
@@ -117,60 +112,42 @@ export function useOverlayActionsOptional(): AnnotatorOverlayActions | null {
 
 export function useOverlayPanel(): AnnotatorPanel {
   const { store } = useRequiredOverlayHandle("useOverlayPanel");
-  const subscribe = useCallback((listener: OverlayListener) => store.subscribe("panel", listener), [store]);
-  const getSnapshot = useCallback(() => store.getPanel(), [store]);
+  const subscribe = (listener: OverlayListener) => store.subscribe("panel", listener);
+  const getSnapshot = () => store.getPanel();
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 export function useOverlayPanelOptional(): AnnotatorPanel | null {
   const handle = useContext(AnnotatorOverlayContext);
-  const subscribe = useCallback(
-    (listener: OverlayListener) => (handle ? handle.store.subscribe("panel", listener) : NOOP_SUBSCRIBE()),
-    [handle],
-  );
-  const getSnapshot = useCallback(
-    () => (handle ? handle.store.getPanel() : GET_NULL()),
-    [handle],
-  );
+  const subscribe = (listener: OverlayListener) => (handle ? handle.store.subscribe("panel", listener) : NOOP_SUBSCRIBE());
+  const getSnapshot = () => (handle ? handle.store.getPanel() : GET_NULL());
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 export function useOverlayContextual(): AnnotatorContextualOverlay {
   const { store } = useRequiredOverlayHandle("useOverlayContextual");
-  const subscribe = useCallback((listener: OverlayListener) => store.subscribe("contextual", listener), [store]);
-  const getSnapshot = useCallback(() => store.getContextual(), [store]);
+  const subscribe = (listener: OverlayListener) => store.subscribe("contextual", listener);
+  const getSnapshot = () => store.getContextual();
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 export function useOverlayContextualOptional(): AnnotatorContextualOverlay | null {
   const handle = useContext(AnnotatorOverlayContext);
-  const subscribe = useCallback(
-    (listener: OverlayListener) => (handle ? handle.store.subscribe("contextual", listener) : NOOP_SUBSCRIBE()),
-    [handle],
-  );
-  const getSnapshot = useCallback(
-    () => (handle ? handle.store.getContextual() : GET_NULL()),
-    [handle],
-  );
+  const subscribe = (listener: OverlayListener) => (handle ? handle.store.subscribe("contextual", listener) : NOOP_SUBSCRIBE());
+  const getSnapshot = () => (handle ? handle.store.getContextual() : GET_NULL());
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 export function useOverlayDialog(): AnnotatorDialog {
   const { store } = useRequiredOverlayHandle("useOverlayDialog");
-  const subscribe = useCallback((listener: OverlayListener) => store.subscribe("dialog", listener), [store]);
-  const getSnapshot = useCallback(() => store.getDialog(), [store]);
+  const subscribe = (listener: OverlayListener) => store.subscribe("dialog", listener);
+  const getSnapshot = () => store.getDialog();
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 export function useOverlayDialogOptional(): AnnotatorDialog | null {
   const handle = useContext(AnnotatorOverlayContext);
-  const subscribe = useCallback(
-    (listener: OverlayListener) => (handle ? handle.store.subscribe("dialog", listener) : NOOP_SUBSCRIBE()),
-    [handle],
-  );
-  const getSnapshot = useCallback(
-    () => (handle ? handle.store.getDialog() : GET_NULL()),
-    [handle],
-  );
+  const subscribe = (listener: OverlayListener) => (handle ? handle.store.subscribe("dialog", listener) : NOOP_SUBSCRIBE());
+  const getSnapshot = () => (handle ? handle.store.getDialog() : GET_NULL());
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

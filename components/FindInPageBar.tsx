@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef } from "react";
+import React, { useEffect, useRef } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useMobile } from "../src/hooks";
 import { useDarkMode, useFindInPage, useTableOfContents } from "../src/plugins";
@@ -37,27 +37,18 @@ export function FindInPageBar() {
     return () => window.cancelAnimationFrame(frame);
   }, [focusVersion, visible]);
 
-  const hostStyle = useMemo<React.CSSProperties>(() => {
-    const scale = viewportInfo.scale ?? 1;
-    const topBase = tocVisible ? 64 : 12;
-
-    if (isMobile) {
-      return {
+  const scale = viewportInfo.scale ?? 1;
+  const topBase = tocVisible ? 64 : 12;
+  const hostStyle: React.CSSProperties = isMobile
+    ? {
         top: viewportInfo.offsetTop + topBase,
         left: viewportInfo.offsetLeft,
         width: viewportInfo.visualWidth,
         ...(scale !== 1
           ? { transform: `scale(${1 / scale})`, transformOrigin: "top center" }
           : {}),
-      };
-    }
-
-    return {
-      top: topBase,
-      left: 0,
-      right: 0,
-    };
-  }, [isMobile, tocVisible, viewportInfo]);
+      }
+    : { top: topBase, left: 0, right: 0 };
 
   const hasQuery = Boolean(find?.query.trim());
   const matchCount = find?.matchCount ?? 0;

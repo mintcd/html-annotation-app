@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useSyncStatus } from "../lib/sync";
 import { useClickOutside, useHotkey, useMobile } from "../src/hooks";
@@ -89,6 +89,28 @@ type AnnotationsModalProps = {
   onClose: () => void;
 };
 
+function sortedAnnotations(annotations: Annotation[], sortOption: SortOption) {
+  if (sortOption === "dom-order") return annotations;
+
+  const timestamp = (annotation: Annotation, field: "created_at" | "updated_at") => {
+    const parsed = Date.parse(annotation[field] || "");
+    return Number.isNaN(parsed) ? 0 : parsed;
+  };
+  const sorted = [...annotations];
+  switch (sortOption) {
+    case "created-asc":
+      return sorted.sort((left, right) => timestamp(left, "created_at") - timestamp(right, "created_at"));
+    case "created-desc":
+      return sorted.sort((left, right) => timestamp(right, "created_at") - timestamp(left, "created_at"));
+    case "modified-asc":
+      return sorted.sort((left, right) => timestamp(left, "updated_at") - timestamp(right, "updated_at"));
+    case "modified-desc":
+      return sorted.sort((left, right) => timestamp(right, "updated_at") - timestamp(left, "updated_at"));
+    default:
+      return sorted;
+  }
+}
+
 function AnnotationsModal({
   annotations,
   pageHeading,
@@ -100,27 +122,7 @@ function AnnotationsModal({
   onLocateAnnotation,
   onClose,
 }: AnnotationsModalProps) {
-  const items = useMemo(() => {
-    if (sortOption === "dom-order") return annotations;
-
-    const timestamp = (annotation: Annotation, field: "created_at" | "updated_at") => {
-      const parsed = Date.parse(annotation[field] || "");
-      return Number.isNaN(parsed) ? 0 : parsed;
-    };
-    const sorted = [...annotations];
-    switch (sortOption) {
-      case "created-asc":
-        return sorted.sort((left, right) => timestamp(left, "created_at") - timestamp(right, "created_at"));
-      case "created-desc":
-        return sorted.sort((left, right) => timestamp(right, "created_at") - timestamp(left, "created_at"));
-      case "modified-asc":
-        return sorted.sort((left, right) => timestamp(left, "updated_at") - timestamp(right, "updated_at"));
-      case "modified-desc":
-        return sorted.sort((left, right) => timestamp(right, "updated_at") - timestamp(left, "updated_at"));
-      default:
-        return sorted;
-    }
-  }, [annotations, sortOption]);
+  const items = sortedAnnotations(annotations, sortOption);
 
   const activeSortLabel = sortOptions.find((option) => option.value === sortOption)?.label ?? "Sort";
 
@@ -307,6 +309,22 @@ function PageNoteModal({
   );
 }
 
+function getPageIdentity(pageUrl?: string, title?: string) {
+  if (!pageUrl) {
+    return { heading: title || "Annotated page", detail: "Current page" };
+  }
+  try {
+    const url = new URL(pageUrl);
+    const hostname = url.hostname.replace(/^www\./, "");
+    return {
+      heading: title || hostname,
+      detail: `${hostname}${url.pathname === "/" ? "" : url.pathname}`,
+    };
+  } catch {
+    return { heading: title || "Annotated page", detail: pageUrl };
+  }
+}
+
 export function AnnotatorToolbar() {
   const { annotations, pageNote } = useAnnotationRecords();
   const { updatePageNote } = useAnnotationActions();
@@ -339,7 +357,7 @@ export function AnnotatorToolbar() {
     else setInternalPanel({ type: "closed" });
   }, [overlayActions]);
 
-  const toggleToolbar = useCallback(() => {
+  const toggleToolbar = () => {
     if (overlayActions) {
       overlayActions.toggleToolbar();
     } else {
@@ -347,43 +365,26 @@ export function AnnotatorToolbar() {
         current.type === "closed" ? { type: "toolbar" } : { type: "closed" },
       );
     }
-  }, [overlayActions]);
+  };
 
-  const openAnnotations = useCallback(() => {
+  const openAnnotations = () => {
     if (overlayActions) overlayActions.openAnnotations();
     else setInternalPanel({ type: "annotations" });
-  }, [overlayActions]);
+  };
 
-  const openPageNote = useCallback(() => {
+  const openPageNote = () => {
     if (overlayActions) overlayActions.openPageNote();
     else setInternalPanel({ type: "page-note" });
-  }, [overlayActions]);
+  };
 
-  const pageIdentity = useMemo(() => {
-    if (!pageUrl) {
-      return { heading: title || "Annotated page", detail: "Current page" };
-    }
-    try {
-      const url = new URL(pageUrl);
-      const hostname = url.hostname.replace(/^www\./, "");
-      return {
-        heading: title || hostname,
-        detail: `${hostname}${url.pathname === "/" ? "" : url.pathname}`,
-      };
-    } catch {
-      return { heading: title || "Annotated page", detail: pageUrl };
-    }
-  }, [pageUrl, title]);
+  const pageIdentity = getPageIdentity(pageUrl, title);
 
-  const locateAnnotation = useCallback(
-    (id: string) => {
-      closePanel();
-      session.scrollToHighlight(id);
-    },
-    [closePanel, session],
-  );
+  const locateAnnotation = (id: string) => {
+    closePanel();
+    session.scrollToHighlight(id);
+  };
 
-  const refreshResources = useCallback(async () => {
+  const refreshResources = async () => {
     try {
       setIsRefreshing(true);
       await session.reloadFrame();
@@ -391,10 +392,9 @@ export function AnnotatorToolbar() {
       console.error("Refresh failed", error);
       const detail = error instanceof Error ? error.message : "Unknown error";
       alert(`Refresh did not complete. The most recently saved copy is still available.\n\n${detail}`);
-    } finally {
-      setIsRefreshing(false);
     }
-  }, [session]);
+    setIsRefreshing(false);
+  };
 
   useHotkey(
     (event) => (event.altKey || event.metaKey) && event.key.toLowerCase() === "s",
@@ -430,23 +430,21 @@ export function AnnotatorToolbar() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [overlayActions, panel.type, setPanel]);
 
-  const anchorStyle = useMemo<React.CSSProperties>(() => {
-    const scale = viewportInfo.scale ?? 1;
-    const rightOffset = isMobile
-      ? Math.max(0, (viewportInfo.layoutWidth ?? viewportInfo.visualWidth) - viewportInfo.offsetLeft - viewportInfo.visualWidth)
-      : 0;
-    const bottomOffset = isMobile
-      ? Math.max(0, viewportInfo.layoutHeight - viewportInfo.offsetTop - viewportInfo.visualHeight)
-      : 0;
+  const scale = viewportInfo.scale ?? 1;
+  const rightOffset = isMobile
+    ? Math.max(0, (viewportInfo.layoutWidth ?? viewportInfo.visualWidth) - viewportInfo.offsetLeft - viewportInfo.visualWidth)
+    : 0;
+  const bottomOffset = isMobile
+    ? Math.max(0, viewportInfo.layoutHeight - viewportInfo.offsetTop - viewportInfo.visualHeight)
+    : 0;
 
-    return {
-      right: rightOffset + 16,
-      bottom: bottomOffset + 16,
-      ...(isMobile && scale !== 1
-        ? { transform: `scale(${1 / scale})`, transformOrigin: "bottom right" }
-        : {}),
-    };
-  }, [isMobile, viewportInfo]);
+  const anchorStyle: React.CSSProperties = {
+    right: rightOffset + 16,
+    bottom: bottomOffset + 16,
+    ...(isMobile && scale !== 1
+      ? { transform: `scale(${1 / scale})`, transformOrigin: "bottom right" }
+      : {}),
+  };
 
   return (
     <>

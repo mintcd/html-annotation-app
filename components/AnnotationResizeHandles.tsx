@@ -67,6 +67,91 @@ function selectorForHighlight(id: string, doc: Document): string {
   return `span.highlighted-text[data-highlight-id="${escaped}"]`;
 }
 
+function applyResize(root: HTMLElement, annotationId: string, candidate: Range, color: string) {
+  const doc = root.ownerDocument;
+  let position: TextAnchor | null = null;
+  let previousPosition: TextAnchor | null = null;
+  let html = '';
+  try {
+    const index = getCachedTextIndex(root);
+    const candidatePosition = createTextAnchor(root, candidate, index);
+    if (candidatePosition) {
+      const canonical = getRange(root, candidatePosition, index);
+      position = canonical.resolvedPosition ?? candidatePosition;
+      html = cleanHtml(convertRangeToHtml(canonical.range)).html;
+    }
+    const highlighted = getHighlightRange(doc, annotationId);
+    previousPosition = highlighted ? createTextAnchor(root, highlighted, index) : null;
+  } catch {
+    return null;
+  }
+
+  if (!position) return null;
+  if (sameAnchor(position, previousPosition)) {
+    return { unchanged: true as const, range: getHighlightRange(doc, annotationId) };
+  }
+
+  removeHighlight(root, annotationId);
+
+  let updatedRange: Range | null;
+  try {
+    // `removeHighlight` patched the cached TextIndex in-place across merged
+    // sibling Text nodes, avoiding a forced full-document re-index (ADR009).
+    const reconstructed = getRange(root, position, getCachedTextIndex(root));
+    const cleanRange = reconstructed.range;
+    position = reconstructed.resolvedPosition ?? position;
+    if (!html) {
+      html = cleanHtml(convertRangeToHtml(cleanRange)).html;
+    }
+    highlightRange(cleanRange, color, annotationId);
+    updatedRange = getHighlightRange(doc, annotationId);
+    if (!updatedRange) throw new Error('The resized range could not be highlighted');
+  } catch (error) {
+    // The new anchor was created from this same document, but restore the old
+    // visual highlight if a dynamic page mutation made reconstruction fail.
+    removeHighlight(root, annotationId);
+    if (previousPosition) {
+      try {
+        const rollback = getRange(root, previousPosition, getCachedTextIndex(root)).range;
+        highlightRange(rollback, color, annotationId);
+      } catch {
+        // There is no safe DOM rollback left; persistence is intentionally
+        // skipped so a reload can reconstruct the last saved annotation.
+      }
+    }
+    console.error('Failed to resize annotation:', error);
+    return { unchanged: true as const, range: null };
+  }
+
+  return { unchanged: false as const, range: updatedRange, position, previousPosition, html };
+}
+
+function resizedRange(root: HTMLElement, drag: DragState, caret: Range): Range | null {
+  let candidate: Range;
+  try {
+    const fixed = drag.baseRange.cloneRange();
+    fixed.collapse(drag.boundary === 'end');
+    const comparison = caret.compareBoundaryPoints(Range.START_TO_START, fixed);
+    if (
+      (drag.boundary === 'start' && comparison >= 0)
+      || (drag.boundary === 'end' && comparison <= 0)
+    ) return null;
+
+    candidate = root.ownerDocument.createRange();
+    if (drag.boundary === 'start') {
+      candidate.setStart(caret.startContainer, caret.startOffset);
+      candidate.setEnd(drag.baseRange.endContainer, drag.baseRange.endOffset);
+    } else {
+      candidate.setStart(drag.baseRange.startContainer, drag.baseRange.startOffset);
+      candidate.setEnd(caret.startContainer, caret.startOffset);
+    }
+    if (candidate.collapsed) return null;
+  } catch {
+    return null;
+  }
+  return candidate;
+}
+
 function getHighlightRange(doc: Document, annotationId: string): Range | null {
   const spans = doc.querySelectorAll<HTMLSpanElement>(
     selectorForHighlight(annotationId, doc),
@@ -408,68 +493,14 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
     clearResizePreviewHighlight(doc);
     setHighlightResizingState(doc, annotationId, false);
 
-    let position: TextAnchor | null = null;
-    let previousPosition: TextAnchor | null = null;
-    let html = '';
-    try {
-      const index = getCachedTextIndex(root);
-      const candidatePosition = createTextAnchor(root, candidate, index);
-      if (candidatePosition) {
-        const canonical = getRange(root, candidatePosition, index);
-        position = canonical.resolvedPosition ?? candidatePosition;
-        html = cleanHtml(convertRangeToHtml(canonical.range)).html;
-      }
-      const highlighted = getHighlightRange(doc, annotationId);
-      previousPosition = highlighted ? createTextAnchor(root, highlighted, index) : null;
-    } catch {
-      return null;
+    const result = applyResize(root, annotationId, candidate,
+      resolveHighlightColorHex(annotation.color, highlightColorsRef.current));
+    if (!result) return null;
+    if (result.unchanged) {
+      if (!result.range) scheduleMeasure();
+      return result.range;
     }
-
-    if (!position) return null;
-    if (sameAnchor(position, previousPosition)) {
-      return getHighlightRange(doc, annotationId);
-    }
-
-    removeHighlight(root, annotationId);
-
-    let updatedRange: Range | null;
-    try {
-      // `removeHighlight` patched the cached TextIndex in-place across merged
-      // sibling Text nodes, avoiding a forced full-document re-index (ADR009).
-      const reconstructed = getRange(root, position, getCachedTextIndex(root));
-      const cleanRange = reconstructed.range;
-      position = reconstructed.resolvedPosition ?? position;
-      if (!html) {
-        html = cleanHtml(convertRangeToHtml(cleanRange)).html;
-      }
-      highlightRange(
-        cleanRange,
-        resolveHighlightColorHex(annotation.color, highlightColorsRef.current),
-        annotationId,
-      );
-      updatedRange = getHighlightRange(doc, annotationId);
-      if (!updatedRange) throw new Error('The resized range could not be highlighted');
-    } catch (error) {
-      // The new anchor was created from this same document, but restore the old
-      // visual highlight if a dynamic page mutation made reconstruction fail.
-      removeHighlight(root, annotationId);
-      if (previousPosition) {
-        try {
-          const rollback = getRange(root, previousPosition, getCachedTextIndex(root)).range;
-          highlightRange(
-            rollback,
-            resolveHighlightColorHex(annotation.color, highlightColorsRef.current),
-            annotationId,
-          );
-        } catch {
-          // There is no safe DOM rollback left; persistence is intentionally
-          // skipped so a reload can reconstruct the last saved annotation.
-        }
-      }
-      console.error('Failed to resize annotation:', error);
-      scheduleMeasure();
-      return null;
-    }
+    const { position, previousPosition, html, range: updatedRange } = result;
 
     annotationsRef.current = annotationsRef.current.map((item) => item.id === annotationId
       ? { ...item, text: position.exact, html, position }
@@ -497,46 +528,43 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
         || latestFrame?.contentDocument !== latestRoot.ownerDocument
       ) return;
 
-      try {
-        const index = getCachedTextIndex(latestRoot);
-        const latestRange = getHighlightRange(latestRoot.ownerDocument, annotationId);
-        const latestPosition = latestRange
-          ? createTextAnchor(latestRoot, latestRange, index)
-          : null;
-        if (!sameAnchor(latestPosition, savedPosition)) return;
+      const index = getCachedTextIndex(latestRoot);
+      const latestRange = getHighlightRange(latestRoot.ownerDocument, annotationId);
+      if (!latestRange) return;
+      const latestPosition = createTextAnchor(latestRoot, latestRange, index);
+      if (!sameAnchor(latestPosition, savedPosition)) return;
 
-        removeHighlight(latestRoot, annotationId);
-        const restored = getRange(latestRoot, previousPosition, getCachedTextIndex(latestRoot)).range;
-        const latestAnnotation = annotationsRef.current.find(({ id }) => id === annotationId);
-        highlightRange(
-          restored,
-          resolveHighlightColorHex(
-            latestAnnotation?.color ?? annotation.color,
-            highlightColorsRef.current,
-          ),
-          annotationId,
-        );
-        annotationsRef.current = annotationsRef.current.map((item) => item.id === annotationId
-          ? {
-            ...item,
-            text: annotation.text,
-            html: annotation.html,
-            position: annotation.position,
-          }
-          : item);
-        void updateAnnotation({
-          id: annotationId,
+      removeHighlight(latestRoot, annotationId);
+      const restored = getRange(latestRoot, previousPosition, getCachedTextIndex(latestRoot)).range;
+      const latestAnnotation = annotationsRef.current.find(({ id }) => id === annotationId);
+      highlightRange(
+        restored,
+        resolveHighlightColorHex(
+          latestAnnotation?.color ?? annotation.color,
+          highlightColorsRef.current,
+        ),
+        annotationId,
+      );
+      annotationsRef.current = annotationsRef.current.map((item) => item.id === annotationId
+        ? {
+          ...item,
           text: annotation.text,
-          html: annotation.html ?? null,
+          html: annotation.html,
           position: annotation.position,
-        });
-        if (mountedRef.current) {
-          scheduleMeasure();
-          onResize?.();
         }
-      } catch (error) {
-        console.error('Failed to roll back annotation resize:', error);
+        : item);
+      void updateAnnotation({
+        id: annotationId,
+        text: annotation.text,
+        html: annotation.html ?? null,
+        position: annotation.position,
+      });
+      if (mountedRef.current) {
+        scheduleMeasure();
+        onResize?.();
       }
+    }).catch((error) => {
+      console.error('Failed to roll back annotation resize:', error);
     });
 
     scheduleMeasure();
@@ -550,7 +578,7 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
     return updatedRange;
   }, [annotationId, onResize, scheduleMeasure, session.frame, session.root, updateAnnotation]);
 
-  const updateCandidateAtPoint = useCallback((clientX: number, clientY: number) => {
+  const updateCandidateAtPoint = (clientX: number, clientY: number) => {
     const drag = dragRef.current;
     const root = session.root;
     const iframe = session.frame;
@@ -559,28 +587,8 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
     const caret = caretRangeFromParentPoint(clientX, clientY, iframe, root);
     if (!caret) return;
 
-    let candidate: Range;
-    try {
-      const fixed = drag.baseRange.cloneRange();
-      fixed.collapse(drag.boundary === 'end');
-      const comparison = caret.compareBoundaryPoints(Range.START_TO_START, fixed);
-      if (
-        (drag.boundary === 'start' && comparison >= 0)
-        || (drag.boundary === 'end' && comparison <= 0)
-      ) return;
-
-      candidate = root.ownerDocument.createRange();
-      if (drag.boundary === 'start') {
-        candidate.setStart(caret.startContainer, caret.startOffset);
-        candidate.setEnd(drag.baseRange.endContainer, drag.baseRange.endOffset);
-      } else {
-        candidate.setStart(drag.baseRange.startContainer, drag.baseRange.startOffset);
-        candidate.setEnd(caret.startContainer, caret.startOffset);
-      }
-      if (candidate.collapsed) return;
-    } catch {
-      return;
-    }
+    const candidate = resizedRange(root, drag, caret);
+    if (!candidate) return;
 
     pendingRangeRef.current = candidate;
     const previewRendered = setResizePreviewHighlight(
@@ -592,9 +600,9 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
       replaceFrameSelection(iframe, candidate);
     }
     measure();
-  }, [measure, nativeResizeActive, resolvedAnnotationColorHex, session.frame, session.root]);
+  };
 
-  const queuePointerUpdate = useCallback((clientX: number, clientY: number) => {
+  const queuePointerUpdate = (clientX: number, clientY: number) => {
     latestPointerRef.current = { x: clientX, y: clientY };
     if (pointerMoveFrameRef.current !== null) return;
 
@@ -603,7 +611,7 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
       const point = latestPointerRef.current;
       if (point) updateCandidateAtPoint(point.x, point.y);
     });
-  }, [updateCandidateAtPoint]);
+  };
 
   const finishPointerDrag = useCallback((commit: boolean) => {
     const drag = dragRef.current;
@@ -640,14 +648,14 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
 
     if (virtualDragMarkerRef.current) {
       if (doc?.documentElement.dataset.annotationResizeId === annotationId) {
-        delete doc.documentElement.dataset.annotationResizeId;
+        doc.documentElement.removeAttribute('data-annotation-resize-id');
       }
       virtualDragMarkerRef.current = false;
     }
     scheduleMeasure();
   }, [annotationId, commitRange, nativeResizeActive, resolvedAnnotationColorHex, scheduleMeasure, session.frame]);
 
-  const handlePointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>, boundary: Boundary) => {
+  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>, boundary: Boundary) => {
     if ((event.pointerType === 'mouse' && event.button !== 0) || dragRef.current) return;
 
     const root = session.root;
@@ -667,22 +675,22 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
     const doc = root.ownerDocument;
     const markerElement = doc.documentElement;
     if (!markerElement.dataset.annotationResizeId) {
-      markerElement.dataset.annotationResizeId = annotationId;
+      markerElement.setAttribute('data-annotation-resize-id', annotationId);
       virtualDragMarkerRef.current = true;
     }
     setHighlightResizingState(doc, annotationId, true);
     setResizePreviewHighlight(doc, range, resolvedAnnotationColorHex());
     userSelectSnapshotRef.current = disableUserSelection([document, doc]);
     setDragging(boundary);
-  }, [annotationId, currentRange, resolvedAnnotationColorHex, session.frame, session.root]);
+  };
 
-  const handlePointerMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     if (dragRef.current?.pointerId !== event.pointerId) return;
     event.preventDefault();
     queuePointerUpdate(event.clientX, event.clientY);
-  }, [queuePointerUpdate]);
+  };
 
-  const handlePointerUp = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+  const handlePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
     if (dragRef.current?.pointerId !== event.pointerId) return;
     event.preventDefault();
     updateCandidateAtPoint(event.clientX, event.clientY);
@@ -690,16 +698,16 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
-  }, [finishPointerDrag, updateCandidateAtPoint]);
+  };
 
-  const handlePointerCancel = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+  const handlePointerCancel = (event: React.PointerEvent<HTMLDivElement>) => {
     if (dragRef.current?.pointerId !== event.pointerId) return;
     finishPointerDrag(false);
-  }, [finishPointerDrag]);
+  };
 
-  const handleLostPointerCapture = useCallback(() => {
+  const handleLostPointerCapture = () => {
     if (dragRef.current) finishPointerDrag(false);
-  }, [finishPointerDrag]);
+  };
 
   useEffect(() => {
     if (!dragging) return;
@@ -732,7 +740,7 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
 
     let disposed = false;
     let readyFrame: number | null = null;
-    doc.documentElement.dataset.annotationResizeId = annotationId;
+    doc.documentElement.setAttribute('data-annotation-resize-id', annotationId);
     pendingRangeRef.current = initialRange.cloneRange();
     setHighlightResizingState(doc, annotationId, true);
     setResizePreviewHighlight(doc, initialRange, resolvedAnnotationColorHex());
@@ -760,7 +768,7 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
       clearResizePreviewHighlight(doc);
       setHighlightResizingState(doc, annotationId, false);
       if (doc.documentElement.dataset.annotationResizeId === annotationId) {
-        delete doc.documentElement.dataset.annotationResizeId;
+        doc.documentElement.removeAttribute('data-annotation-resize-id');
       }
       replaceFrameSelection(iframe, null);
       pendingRangeRef.current = null;
@@ -778,7 +786,7 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
     session.root,
   ]);
 
-  const finishNativeResize = useCallback((save: boolean) => {
+  const finishNativeResize = (save: boolean) => {
     const root = session.root;
     const iframe = session.frame;
     if (!root || !iframe) return;
@@ -791,7 +799,7 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
     pendingRangeRef.current = null;
     showHighlight?.(annotationId);
     scheduleMeasure();
-  }, [annotationId, commitRange, scheduleMeasure, session.frame, session.root, showHighlight]);
+  };
 
   useEffect(() => {
     mountedRef.current = true;
@@ -814,7 +822,7 @@ export default function AnnotationResizeHandles({ annotationId, onResize }: Prop
         setHighlightResizingState(doc, annotationId, false);
       }
       if (virtualDragMarkerRef.current && doc?.documentElement.dataset.annotationResizeId === annotationId) {
-        delete doc.documentElement.dataset.annotationResizeId;
+        doc.documentElement.removeAttribute('data-annotation-resize-id');
       }
       dragRef.current = null;
       pendingRangeRef.current = null;

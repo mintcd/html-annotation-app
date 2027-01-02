@@ -2,9 +2,7 @@
 
 import {
   createContext,
-  useCallback,
   useContext,
-  useMemo,
   useState,
   type ReactNode,
 } from "react";
@@ -42,51 +40,29 @@ export function HighlightColorProvider({ children }: { readonly children: ReactN
   const { data: highlightColors, complete: highlightColorsComplete } = useHighlightColorsQuery();
   const [selectedColorId, setSelectedColorId] = useState<string | null>(null);
 
-  const currentHighlightColorId = useMemo(() => {
-    if (selectedColorId && highlightColors.some((entry) => entry.id === selectedColorId)) {
-      return selectedColorId;
-    }
-    return (
-      highlightColors.find((entry) => entry.id === FALLBACK_HIGHLIGHT_COLOR_ID)?.id
-      ?? highlightColors[0]?.id
-      ?? selectedColorId
-      ?? FALLBACK_HIGHLIGHT_COLOR_ID
-    );
-  }, [highlightColors, selectedColorId]);
+  const currentHighlightColorId = highlightColors.find((entry) => entry.id === selectedColorId)?.id
+    ?? highlightColors.find((entry) => entry.id === FALLBACK_HIGHLIGHT_COLOR_ID)?.id
+    ?? highlightColors[0]?.id
+    ?? selectedColorId
+    ?? FALLBACK_HIGHLIGHT_COLOR_ID;
 
-  const resolveColorHex = useCallback(
-    (colorRef: string | null | undefined) =>
-      resolveHighlightColorHex(colorRef, highlightColors),
-    [highlightColors],
-  );
+  const resolveColorHex = (colorRef: string | null | undefined) =>
+    resolveHighlightColorHex(colorRef, highlightColors);
 
-  const currentHighlightColor = useMemo(
-    () => resolveColorHex(currentHighlightColorId),
-    [currentHighlightColorId, resolveColorHex],
-  );
+  const currentHighlightColor = resolveColorHex(currentHighlightColorId);
 
-  const setCurrentHighlightColor = useCallback((colorId: string) => {
+  const setCurrentHighlightColor = (colorId: string) => {
     setSelectedColorId(colorId);
-  }, []);
+  };
 
-  const value = useMemo<HighlightPaletteContextValue>(
-    () => ({
-      highlightColors,
-      highlightColorsComplete,
-      currentHighlightColorId,
-      currentHighlightColor,
-      setCurrentHighlightColor,
-      resolveColorHex,
-    }),
-    [
-      currentHighlightColor,
-      currentHighlightColorId,
-      highlightColors,
-      highlightColorsComplete,
-      resolveColorHex,
-      setCurrentHighlightColor,
-    ],
-  );
+  const value: HighlightPaletteContextValue = {
+    highlightColors,
+    highlightColorsComplete,
+    currentHighlightColorId,
+    currentHighlightColor,
+    setCurrentHighlightColor,
+    resolveColorHex,
+  };
 
   return (
     <HighlightPaletteContext.Provider value={value}>

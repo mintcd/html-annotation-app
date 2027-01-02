@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  useCallback,
   useRef,
   useSyncExternalStore,
   type HTMLAttributes,
@@ -32,7 +31,7 @@ export function OverlayRoot({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const ownsHostRef = useRef(false);
 
-  const subscribe = useCallback((onStoreChange: () => void) => {
+  const subscribe = (onStoreChange: () => void) => {
     const parent = container ?? document.body;
     const existingHost = document.getElementById(id);
     const nextHost = existingHost instanceof HTMLDivElement
@@ -56,10 +55,10 @@ export function OverlayRoot({
       }
       ownsHostRef.current = false;
     };
-  }, [container, id]);
+  };
 
-  const getSnapshot = useCallback(() => hostRef.current, []);
-  const getServerSnapshot = useCallback(() => null, []);
+  const getSnapshot = () => hostRef.current;
+  const getServerSnapshot = () => null;
   const host = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 
   if (!host) return null;

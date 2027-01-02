@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { useDatabase, useLiveQuery, useSyncStatus } from "../../lib/sync.ts";
 import { highlightColorFromRow } from "../core/domain/records.ts";
 import { seedDefaultHighlightColors } from "./syncWrites.ts";
@@ -18,10 +18,7 @@ export type HighlightColorsQueryResult = {
 export function useHighlightColorsQuery(): HighlightColorsQueryResult {
   const query = useLiveQuery((q) => q.from("HighlightColor").select());
 
-  const data = useMemo(
-    () => query.rows.map(highlightColorFromRow),
-    [query.rows],
-  );
+  const data = query.rows.map(highlightColorFromRow);
 
   return {
     data,

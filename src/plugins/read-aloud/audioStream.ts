@@ -199,9 +199,8 @@ export function createWebAudioStreamPlayer(
       audio.pause();
     } catch {
       // Ignore pause errors during cleanup.
-    } finally {
-      internalPause = false;
     }
+    internalPause = false;
   };
 
   const stopActiveSource = (): void => {

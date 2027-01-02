@@ -1,8 +1,6 @@
 "use client";
 
 import {
-  useCallback,
-  useEffect,
   useRef,
   useState,
   type FocusEvent as ReactFocusEvent,
@@ -38,34 +36,32 @@ export default function PageNoteEditor({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const dirty = draft !== baseline;
-  const dirtyRef = useRef(dirty);
+  const [previousContent, setPreviousContent] = useState(savedContent);
   const pendingCaretPointRef = useRef<{ x: number; y: number } | null>(null);
   const editorDisabled = disabled || saving;
 
-  useEffect(() => {
-    dirtyRef.current = dirty;
-  }, [dirty]);
-
-  useEffect(() => {
+  // A sync update advances the baseline without overwriting an unsaved draft.
+  if (previousContent !== savedContent) {
+    setPreviousContent(savedContent);
     setBaseline(savedContent);
-    if (!dirtyRef.current) {
+    if (!dirty) {
       setDraft(savedContent);
       setEditing(false);
       setActive(false);
       setInitialCaretPoint(null);
     }
-  }, [savedContent]);
+  }
 
-  const resetDraft = useCallback(() => {
+  const resetDraft = () => {
     setDraft(baseline);
     setEditing(false);
     setActive(false);
     setInitialCaretPoint(null);
     setSaveError(null);
     setSaved(false);
-  }, [baseline]);
+  };
 
-  const saveNote = useCallback(async () => {
+  const saveNote = async () => {
     if (!dirty || saving || disabled) return;
 
     const nextContent = draft.trim() ? draft : "";
@@ -76,50 +72,50 @@ export default function PageNoteEditor({
     try {
       const result = await onSave(nextContent);
       if (result === false) {
-        throw new Error("Unable to save note");
+        setSaveError("Unable to save note");
+      } else {
+        setDraft(nextContent);
+        setBaseline(nextContent);
+        setSaved(true);
       }
-      setDraft(nextContent);
-      setBaseline(nextContent);
-      setSaved(true);
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : "Unable to save note");
-    } finally {
-      setSaving(false);
     }
-  }, [dirty, disabled, draft, onSave, saving]);
+    setSaving(false);
+  };
 
-  const startEditing = useCallback((opts?: { initialCaretPoint?: { x: number; y: number } }) => {
+  const startEditing = (opts?: { initialCaretPoint?: { x: number; y: number } }) => {
     if (editorDisabled) return;
 
     setEditing(true);
     setActive(true);
     setInitialCaretPoint(opts?.initialCaretPoint ?? null);
-  }, [editorDisabled]);
+  };
 
-  const handleEditorChange = useCallback((text: string) => {
+  const handleEditorChange = (text: string) => {
     setDraft(text);
     setSaveError(null);
     setSaved(false);
-  }, []);
+  };
 
-  const handleEditorBlur = useCallback((text: string) => {
+  const handleEditorBlur = (text: string) => {
     setDraft(text);
     setEditing(false);
     setActive(false);
     setInitialCaretPoint(null);
-  }, []);
+  };
 
-  const handleSurfaceClick = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
+  const handleSurfaceClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (editing || editorDisabled) return;
     startEditing({ initialCaretPoint: { x: event.clientX, y: event.clientY } });
-  }, [editing, editorDisabled, startEditing]);
+  };
 
-  const handleSurfacePointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+  const handleSurfacePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (editorDisabled) return;
     pendingCaretPointRef.current = { x: event.clientX, y: event.clientY };
-  }, [editorDisabled]);
+  };
 
-  const handleSurfaceFocus = useCallback((event: ReactFocusEvent<HTMLDivElement>) => {
+  const handleSurfaceFocus = (event: ReactFocusEvent<HTMLDivElement>) => {
     setActive(true);
     if (event.target !== event.currentTarget || editing || editorDisabled) return;
 
@@ -127,15 +123,15 @@ export default function PageNoteEditor({
     const fallbackCaretPoint = { x: rect.left + 12, y: rect.top + 12 };
     startEditing({ initialCaretPoint: pendingCaretPointRef.current ?? fallbackCaretPoint });
     pendingCaretPointRef.current = null;
-  }, [editing, editorDisabled, startEditing]);
+  };
 
-  const handleSurfaceBlur = useCallback((event: ReactFocusEvent<HTMLDivElement>) => {
+  const handleSurfaceBlur = (event: ReactFocusEvent<HTMLDivElement>) => {
     const nextTarget = event.relatedTarget instanceof Node ? event.relatedTarget : null;
     if (nextTarget && event.currentTarget.contains(nextTarget)) return;
     if (!editing) setActive(false);
-  }, [editing]);
+  };
 
-  const handleEditorKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
+  const handleEditorKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
       void saveNote();
@@ -143,7 +139,7 @@ export default function PageNoteEditor({
       event.preventDefault();
       resetDraft();
     }
-  }, [dirty, resetDraft, saveNote]);
+  };
 
   const status = saveError
     ? { label: saveError, tone: "danger" as const }

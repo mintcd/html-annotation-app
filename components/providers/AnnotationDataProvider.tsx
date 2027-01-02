@@ -5,7 +5,6 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -97,21 +96,13 @@ export function AnnotationDataProvider({
     q.from("PageNote").select().where("page", "=", pageId),
   );
 
-  const annotations = useMemo(
-    () =>
-      liveAnnotations.status === "ready"
-        ? liveAnnotations.rows.map(annotationFromRow)
-        : (initialAnnotations ?? EMPTY_ANNOTATIONS),
-    [initialAnnotations, liveAnnotations.rows, liveAnnotations.status],
-  );
+  const annotations = liveAnnotations.status === "ready"
+    ? liveAnnotations.rows.map(annotationFromRow)
+    : (initialAnnotations ?? EMPTY_ANNOTATIONS);
 
-  const pageNote = useMemo(
-    () =>
-      selectLatestPageNote(
-        livePageNotes.rows.map(pageNoteFromRow),
-        pageId,
-      ),
-    [livePageNotes.rows, pageId],
+  const pageNote = selectLatestPageNote(
+    livePageNotes.rows.map(pageNoteFromRow),
+    pageId,
   );
 
   const pageNoteRef = useRef<PageNote | null>(pageNote);
@@ -162,127 +153,110 @@ export function AnnotationDataProvider({
     }
   }, [annotations, initialMatchingComplete, resolveColorHex, session]);
 
-  const contentSession = useMemo<AnnotationSession>(
-    () => ({
-      ...session,
-      ready: session.ready && initialMatchingComplete,
-      root: initialMatchingComplete ? session.root : null,
-    }),
-    [initialMatchingComplete, session],
-  );
+  const contentSession: AnnotationSession = {
+    ...session,
+    ready: session.ready && initialMatchingComplete,
+    root: initialMatchingComplete ? session.root : null,
+  };
 
-  const addAnnotation = useCallback(
-    async (payload: {
-      id?: string;
-      text: string;
-      html: string;
-      color: string;
-      position: TextAnchor;
-    }): Promise<Annotation> => {
-      const { id, text, html, color, position } = payload;
-      const now = syncTimestamp();
+  const addAnnotation = async (payload: {
+    id?: string;
+    text: string;
+    html: string;
+    color: string;
+    position: TextAnchor;
+  }): Promise<Annotation> => {
+    const { id, text, html, color, position } = payload;
+    const now = syncTimestamp();
 
-      try {
-        return await createAnnotation(db, {
-          id,
-          pageId,
-          text,
-          html: html || null,
-          color,
-          comment: null,
-          createdAt: now,
-          updatedAt: now,
-          position,
-        });
-      } catch (error) {
-        console.error("Failed to queue annotation:", error);
-        throw error;
-      }
-    },
-    [db, pageId],
-  );
+    const savedHtml = html || null;
+    try {
+      return await createAnnotation(db, {
+        id,
+        pageId,
+        text,
+        html: savedHtml,
+        color,
+        comment: null,
+        createdAt: now,
+        updatedAt: now,
+        position,
+      });
+    } catch (error) {
+      console.error("Failed to queue annotation:", error);
+      throw error;
+    }
+  };
 
-  const deleteAnnotation = useCallback(
-    async (id: string) => {
-      session.removeHighlight(id);
+  const deleteAnnotation = async (id: string) => {
+    session.removeHighlight(id);
 
-      try {
-        await deleteAnnotationRecord(db, id);
-      } catch (error) {
-        console.error("Failed to queue delete annotation:", error);
-      }
-    },
-    [db, session],
-  );
+    try {
+      await deleteAnnotationRecord(db, id);
+    } catch (error) {
+      console.error("Failed to queue delete annotation:", error);
+    }
+  };
 
-  const updateAnnotation = useCallback(
-    async (params: AnnotationUpdate) => {
-      const { id, comment, color, text, html, position } = params;
+  const updateAnnotation = async (params: AnnotationUpdate) => {
+    const { id, comment, color, text, html, position } = params;
 
-      if (color !== undefined) {
-        session.updateHighlightColor(id, resolveColorHexRef.current(color));
-      }
+    if (color !== undefined) {
+      session.updateHighlightColor(id, resolveColorHexRef.current(color));
+    }
 
-      try {
-        await updateAnnotationRecord(db, id, {
-          text,
-          html,
-          position,
-          color,
-          comment: comment !== undefined ? comment.trim() || null : undefined,
-          updatedAt: syncTimestamp(),
-        });
-        return true;
-      } catch (error) {
-        console.error("Failed to queue annotation update:", error);
-        return false;
-      }
-    },
-    [db, session],
-  );
+    const savedComment = comment === undefined ? undefined : comment.trim() || null;
+    try {
+      await updateAnnotationRecord(db, id, {
+        text,
+        html,
+        position,
+        color,
+        comment: savedComment,
+        updatedAt: syncTimestamp(),
+      });
+      return true;
+    } catch (error) {
+      console.error("Failed to queue annotation update:", error);
+      return false;
+    }
+  };
 
-  const updatePageNote = useCallback(
-    async (content: string) => {
-      const currentNote = pageNoteRef.current;
-      try {
-        const hasContent = content.trim().length > 0;
+  const updatePageNote = async (content: string) => {
+    const currentNote = pageNoteRef.current;
+    const noteId = currentNote?.id;
+    const format = currentNote?.format;
+    try {
+      const hasContent = content.trim().length > 0;
 
-        if (!hasContent) {
-          if (currentNote) {
-            await deletePageNote(db, currentNote.id);
-          }
-          return true;
+      if (!hasContent) {
+        if (currentNote) {
+          await deletePageNote(db, currentNote.id);
         }
-
-        await upsertPageNote(db, {
-          id: currentNote?.id,
-          pageId,
-          content,
-          format: currentNote?.format,
-        });
         return true;
-      } catch (error) {
-        console.error("Failed to queue page note update:", error);
-        return false;
       }
-    },
-    [db, pageId],
-  );
 
-  const records = useMemo<AnnotationRecords>(
-    () => ({ annotations, pageNote }),
-    [annotations, pageNote],
-  );
+      await upsertPageNote(db, {
+        id: noteId,
+        pageId,
+        content,
+        format,
+      });
+      return true;
+    } catch (error) {
+      console.error("Failed to queue page note update:", error);
+      return false;
+    }
+  };
 
-  const actions = useMemo<AnnotationActions>(
-    () => ({
-      addAnnotation,
-      deleteAnnotation,
-      updateAnnotation,
-      updatePageNote,
-    }),
-    [addAnnotation, deleteAnnotation, updateAnnotation, updatePageNote],
-  );
+  const records: AnnotationRecords = { annotations, pageNote };
+
+  const actions: AnnotationActions = {
+    addAnnotation,
+    deleteAnnotation,
+    updateAnnotation,
+    updatePageNote,
+  };
 
   return (
     <FrameSessionProvider

@@ -152,21 +152,21 @@ function useFindInPagePlugin(host: FrameHostContext): FindInPagePluginState {
     highlighterRef.current?.clear();
   }, []);
 
-  const toggleBar = useCallback(() => {
+  const toggleBar = () => {
     if (open) {
       close();
     } else {
       openBar();
     }
-  }, [close, open, openBar]);
+  };
 
-  const setQuery = useCallback((nextQuery: string) => {
+  const setQuery = (nextQuery: string) => {
     shouldScrollRef.current = Boolean(nextQuery.trim());
     setQueryState(nextQuery);
     setNavigatedIndex(null);
-  }, []);
+  };
 
-  const toggleMatchCase = useCallback(() => {
+  const toggleMatchCase = () => {
     shouldScrollRef.current = true;
     setMatchCase((previous) => {
       const next = !previous;
@@ -174,9 +174,9 @@ function useFindInPagePlugin(host: FrameHostContext): FindInPagePluginState {
       return next;
     });
     setNavigatedIndex(null);
-  }, []);
+  };
 
-  const toggleWholeWord = useCallback(() => {
+  const toggleWholeWord = () => {
     shouldScrollRef.current = true;
     setWholeWord((previous) => {
       const next = !previous;
@@ -184,7 +184,7 @@ function useFindInPagePlugin(host: FrameHostContext): FindInPagePluginState {
       return next;
     });
     setNavigatedIndex(null);
-  }, []);
+  };
 
   const next = useCallback(() => {
     if (matchCount === 0) return;
@@ -327,46 +327,25 @@ function useFindInPagePlugin(host: FrameHostContext): FindInPagePluginState {
     };
   }, [available, close, host.document, next, open, openBar, previous]);
 
-  return useMemo(
-    () => ({
-      open,
-      available,
-      query,
-      matchCase,
-      wholeWord,
-      matchCount,
-      activeIndex,
-      truncated: searchSnapshot.truncated,
-      focusVersion,
-      openBar,
-      toggleBar,
-      close,
-      setQuery,
-      toggleMatchCase,
-      toggleWholeWord,
-      next,
-      previous,
-    }),
-    [
-      activeIndex,
-      available,
-      close,
-      focusVersion,
-      matchCase,
-      matchCount,
-      next,
-      open,
-      openBar,
-      previous,
-      query,
-      searchSnapshot.truncated,
-      setQuery,
-      toggleBar,
-      toggleMatchCase,
-      toggleWholeWord,
-      wholeWord,
-    ],
-  );
+  return {
+    open,
+    available,
+    query,
+    matchCase,
+    wholeWord,
+    matchCount,
+    activeIndex,
+    truncated: searchSnapshot.truncated,
+    focusVersion,
+    openBar,
+    toggleBar,
+    close,
+    setQuery,
+    toggleMatchCase,
+    toggleWholeWord,
+    next,
+    previous,
+  };
 }
 
 export const findInPagePlugin = defineFramePlugin<FindInPagePluginState>({

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useState } from "react";
 import { useFramePlugin } from "../FramePluginProvider.tsx";
 import {
   defineFramePlugin,
@@ -63,42 +63,36 @@ function usePasteHtmlPlugin(host: FrameHostContext): PasteHtmlPluginState {
       : localDialog.error
     : frameError || undefined;
 
-  const open = useCallback(
-    (error?: string) => {
-      const resolvedError = error ?? (frameError || undefined);
-      setDismissedFrameError("");
-      if (openDialog) {
-        openDialog(
-          PASTE_HTML_PLUGIN_ID,
-          resolvedError === undefined ? undefined : { error: resolvedError },
-        );
-      } else {
-        setLocalDialog({ open: true, error: resolvedError });
-      }
-    },
-    [frameError, openDialog],
-  );
+  const open = (error?: string) => {
+    const resolvedError = error ?? (frameError || undefined);
+    setDismissedFrameError("");
+    if (openDialog) {
+      openDialog(
+        PASTE_HTML_PLUGIN_ID,
+        resolvedError === undefined ? undefined : { error: resolvedError },
+      );
+    } else {
+      setLocalDialog({ open: true, error: resolvedError });
+    }
+  };
 
-  const close = useCallback(() => {
+  const close = () => {
     if (errorKind === "frameLoad" && frameError) {
       setDismissedFrameError(frameError);
     }
     if (closeDialog) closeDialog();
     else setLocalDialog({ open: false });
-  }, [closeDialog, errorKind, frameError]);
+  };
 
-  return useMemo(
-    () => ({
-      isOpen,
-      dialogError,
-      frameError,
-      frameStorage,
-      open,
-      close,
-      reloadFrame,
-    }),
-    [close, dialogError, frameError, frameStorage, isOpen, open, reloadFrame],
-  );
+  return {
+    isOpen,
+    dialogError,
+    frameError,
+    frameStorage,
+    open,
+    close,
+    reloadFrame,
+  };
 }
 
 export const pasteHtmlPlugin = defineFramePlugin<PasteHtmlPluginState>({

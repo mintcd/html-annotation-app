@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useFramePlugin } from "../FramePluginProvider.tsx";
 import { defineFramePlugin, type FrameHostContext } from "../types.ts";
 import {
@@ -40,29 +40,26 @@ function readInitialEnabled(): boolean {
 }
 
 function useTableOfContentsPlugin(host: FrameHostContext): TableOfContentsPluginState {
-  const [enabled, setEnabledState] = useState(readInitialEnabled);
+  const [enabled, setEnabled] = useState(readInitialEnabled);
   const [snapshot, setSnapshot] = useState<TocSnapshot>(EMPTY_SNAPSHOT);
   const trackerRef = useRef<TableOfContentsTracker | null>(null);
 
-  const setEnabled = useCallback((next: boolean) => {
-    setEnabledState(next);
-  }, []);
+  const toggle = () => {
+    setEnabled((previous) => !previous);
+  };
 
-  const toggle = useCallback(() => {
-    setEnabledState((previous) => !previous);
-  }, []);
+  const close = () => {
+    setEnabled(false);
+  };
 
-  const close = useCallback(() => {
-    setEnabledState(false);
-  }, []);
-
-  const scrollToHeading = useCallback((id: string) => {
+  const scrollToHeading = (id: string) => {
     trackerRef.current?.scrollToHeading(id);
-  }, []);
+  };
 
   useEffect(() => {
+    const value = enabled ? "true" : "false";
     try {
-      window.localStorage.setItem(TOC_STORAGE_KEY, enabled ? "true" : "false");
+      window.localStorage.setItem(TOC_STORAGE_KEY, value);
     } catch {
       // Ignore storage failures in private browsing or restricted contexts.
     }
@@ -92,30 +89,17 @@ function useTableOfContentsPlugin(host: FrameHostContext): TableOfContentsPlugin
   const available = Boolean(host.document && host.root);
   const activeSnapshot = enabled && available ? snapshot : EMPTY_SNAPSHOT;
 
-  return useMemo(
-    () => ({
-      enabled,
-      available,
-      headings: activeSnapshot.headings,
-      activeHeadingId: activeSnapshot.activeHeadingId,
-      headingPath: activeSnapshot.headingPath,
-      setEnabled,
-      toggle,
-      close,
-      scrollToHeading,
-    }),
-    [
-      activeSnapshot.activeHeadingId,
-      activeSnapshot.headingPath,
-      activeSnapshot.headings,
-      available,
-      close,
-      enabled,
-      scrollToHeading,
-      setEnabled,
-      toggle,
-    ],
-  );
+  return {
+    enabled,
+    available,
+    headings: activeSnapshot.headings,
+    activeHeadingId: activeSnapshot.activeHeadingId,
+    headingPath: activeSnapshot.headingPath,
+    setEnabled,
+    toggle,
+    close,
+    scrollToHeading,
+  };
 }
 
 export const tableOfContentsPlugin = defineFramePlugin<TableOfContentsPluginState>({

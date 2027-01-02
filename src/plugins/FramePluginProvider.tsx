@@ -5,7 +5,6 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useMemo,
   useState,
   useSyncExternalStore,
   type ReactNode,
@@ -63,16 +62,20 @@ type FramePluginRegistryValue = {
 const FramePluginRegistryContext = createContext<FramePluginRegistryValue | null>(null);
 const FrameHostReactContext = createContext<FrameHostContext | null>(null);
 
+function hasPluginHook(plugin: FramePlugin<unknown>): plugin is Required<FramePlugin<unknown>> {
+  return typeof plugin.usePlugin === "function";
+}
+
 function PluginRunner({
   plugin,
   host,
   store,
 }: {
-  readonly plugin: FramePlugin<unknown>;
+  readonly plugin: Required<FramePlugin<unknown>>;
   readonly host: FrameHostContext;
   readonly store: PluginStateStore;
 }) {
-  const state = plugin.usePlugin ? plugin.usePlugin(host) : undefined;
+  const state = plugin.usePlugin(host);
 
   useEffect(() => {
     store.set(plugin.id, state);
@@ -100,20 +103,14 @@ export function FramePluginProvider({
 }: FramePluginProviderProps) {
   const [store] = useState(() => new PluginStateStore());
 
-  const pluginIds = useMemo(
-    () => new Set(plugins.map((plugin) => plugin.id)),
-    [plugins],
-  );
+  const pluginIds = new Set(plugins.map((plugin) => plugin.id));
 
-  const registryValue = useMemo<FramePluginRegistryValue>(
-    () => ({ plugins, pluginIds, store }),
-    [pluginIds, plugins, store],
-  );
+  const registryValue: FramePluginRegistryValue = { plugins, pluginIds, store };
 
   return (
     <FramePluginRegistryContext.Provider value={registryValue}>
       <FrameHostReactContext.Provider value={host}>
-        {plugins.map((plugin) => (
+        {plugins.filter(hasPluginHook).map((plugin) => (
           <PluginRunner
             key={plugin.id}
             plugin={plugin}
@@ -148,10 +145,10 @@ export function useFramePlugin<TState>(plugin: FramePlugin<TState>): TState | un
     [pluginId, registry],
   );
 
-  const getSnapshot = useCallback((): TState | undefined => {
+  const getSnapshot = (): TState | undefined => {
     if (!registry || !registry.pluginIds.has(pluginId)) return undefined;
     return registry.store.get(pluginId) as TState | undefined;
-  }, [pluginId, registry]);
+  };
 
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

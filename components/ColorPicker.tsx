@@ -1,5 +1,5 @@
 "use client";
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useHotkey, useMobile } from "../src/hooks";
 import { resolveHighlightColor } from "../src/core/domain/records";
 import colorPickerStyles from "./styles/ColorPicker.styles";
@@ -36,15 +36,11 @@ export default function ColorPicker({
   const colorButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const previouslyFocused = useRef<HTMLElement | null>(null);
   const frameSession = useFrameSessionOptional();
-  const selectedColorId = useMemo(
-    () => resolveHighlightColor(currentColor, colors)?.id ?? currentColor,
-    [colors, currentColor],
-  );
+  const selectedColorId = resolveHighlightColor(currentColor, colors)?.id ?? currentColor;
 
-  const computedAnchorRect = useMemo(() => {
-    if (!anchorId) return anchorRect ?? null;
-    return frameSession?.session.getHighlightRect(anchorId) ?? anchorRect ?? null;
-  }, [anchorId, anchorRect, frameSession?.session]);
+  const computedAnchorRect = anchorId
+    ? frameSession?.session.getHighlightRect(anchorId) ?? anchorRect ?? null
+    : anchorRect ?? null;
 
   useEffect(() => {
     previouslyFocused.current = document.activeElement as HTMLElement | null;

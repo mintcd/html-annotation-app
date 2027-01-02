@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useClickOutside, useMobile } from "../src/hooks";
 import { useDarkMode, useTableOfContents } from "../src/plugins";
@@ -25,23 +25,10 @@ export function TableOfContentsBar() {
   const hasHeadings = (headings?.length ?? 0) > 0;
   const isDropdownOpen = visible && hasHeadings && dropdownOpen;
 
-  const ancestorIds = useMemo(() => {
-    const ids = new Set<string>();
-    if (!headingPath) return ids;
-    for (let i = 0; i < headingPath.length - 1; i++) {
-      ids.add(headingPath[i].id);
-    }
-    return ids;
-  }, [headingPath]);
-
-  const minLevel = useMemo(() => {
-    if (!headings || headings.length === 0) return 1;
-    let min = 6;
-    for (const heading of headings) {
-      if (heading.level < min) min = heading.level;
-    }
-    return min;
-  }, [headings]);
+  const ancestorIds = new Set(headingPath?.slice(0, -1).map((heading) => heading.id));
+  const minLevel = headings?.length
+    ? headings.reduce((min, heading) => Math.min(min, heading.level), 6)
+    : 1;
 
   useClickOutside(rootRef as React.RefObject<HTMLElement>, () => {
     if (isDropdownOpen) setDropdownOpen(false);
@@ -84,32 +71,22 @@ export function TableOfContentsBar() {
     return () => window.cancelAnimationFrame(frame);
   }, [isDropdownOpen]);
 
-  const hostStyle = useMemo<React.CSSProperties>(() => {
-    const scale = viewportInfo.scale ?? 1;
-    if (isMobile) {
-      return {
-        top: viewportInfo.offsetTop + 12,
+  const scale = viewportInfo.scale ?? 1;
+  const topBase = 12;
+  const hostStyle: React.CSSProperties = isMobile
+    ? {
+        top: viewportInfo.offsetTop + topBase,
         left: viewportInfo.offsetLeft,
         width: viewportInfo.visualWidth,
         ...(scale !== 1
           ? { transform: `scale(${1 / scale})`, transformOrigin: "top center" }
           : {}),
-      };
-    }
+      }
+    : { top: topBase, left: 0, right: 0 };
 
-    return {
-      top: 12,
-      left: 0,
-      right: 0,
-    };
-  }, [isMobile, viewportInfo]);
-
-  const fullPathLabel = useMemo(
-    () => (headingPath && headingPath.length > 0
-      ? headingPath.map((item) => item.text).join(" / ")
-      : "Table of contents"),
-    [headingPath],
-  );
+  const fullPathLabel = headingPath && headingPath.length > 0
+    ? headingPath.map((item) => item.text).join(" / ")
+    : "Table of contents";
 
   return (
     <div

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useSyncEngine } from "../lib/sync";
 import { formatSyncError, isLocalSyncStorageError } from "../src/core/auth/syncRecovery";
 import { useAuthSession } from "../src/sync/AuthSyncProvider";
@@ -23,7 +23,7 @@ export default function SyncRecoveryDialog() {
     return <SignedOutSessionErrorDialog error={auth.sessionError} onRetry={auth.refreshSession} />;
   }
 
-  return <SignedInSyncRecoveryDialog />;
+  return <SignedInSyncRecoveryDialog key={JSON.stringify([auth.session.userId, auth.session.streamId])} />;
 }
 
 function SignedOutSessionErrorDialog({
@@ -78,26 +78,25 @@ function SignedOutSessionErrorDialog({
   );
 }
 
+function describeIssue(identity: string, error: unknown, pendingCount: number): Issue {
+  const detail = formatSyncError(error);
+  const localStorageFailure = isLocalSyncStorageError(error);
+  return {
+    identity,
+    key: JSON.stringify([identity, detail]),
+    detail,
+    localStorageFailure,
+    pendingCount: localStorageFailure ? pendingCount : undefined,
+  };
+}
+
 function SignedInSyncRecoveryDialog() {
   const auth = useAuthSession();
   const { status, conflicts, clearConflicts, sync } = useSyncEngine();
   const identity = JSON.stringify([auth.session.userId, auth.session.streamId]);
 
   const rawError = auth.sessionError ?? (status.state === "error" ? status.lastError : undefined);
-  const observedIssue = useMemo<Issue | undefined>(() => {
-    if (rawError != null) {
-      const detail = formatSyncError(rawError);
-      const localStorageFailure = isLocalSyncStorageError(rawError);
-      return {
-        identity,
-        key: JSON.stringify([identity, detail]),
-        detail,
-        localStorageFailure,
-        pendingCount: localStorageFailure ? status.pendingCount : undefined,
-      };
-    }
-    return undefined;
-  }, [identity, rawError, status.pendingCount]);
+  const observedIssue = rawError == null ? undefined : describeIssue(identity, rawError, status.pendingCount);
 
   const [retainedIssue, setRetainedIssue] = useState<Issue>();
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set());
@@ -108,15 +107,18 @@ function SignedInSyncRecoveryDialog() {
   const transitional = status.state === "syncing";
   const localFailure = failure?.identity === identity ? failure : undefined;
 
-  useEffect(() => {
-    if (observedIssue) {
+  // Keep the last error visible while a retry temporarily clears the sync error.
+  if (observedIssue) {
+    if (observedIssue.key !== retainedIssue?.key
+      || observedIssue.pendingCount !== retainedIssue.pendingCount
+      || observedIssue.localStorageFailure !== retainedIssue.localStorageFailure) {
       setRetainedIssue(observedIssue);
-    } else if (!busy && !transitional && rawError == null) {
-      setRetainedIssue(undefined);
-      setFailure(undefined);
-      setDismissed((previous) => (previous.size ? new Set() : previous));
     }
-  }, [busy, observedIssue, rawError, transitional]);
+  } else if (retainedIssue && !busy && !transitional) {
+    setRetainedIssue(undefined);
+    setFailure(undefined);
+    setDismissed(new Set());
+  }
 
   const issue =
     observedIssue
@@ -175,10 +177,9 @@ function SignedInSyncRecoveryDialog() {
       }
     } catch (caught) {
       setFailure({ identity, detail: formatSyncError(caught), operation: action });
-    } finally {
-      operationInProgress.current = false;
-      setOperation(undefined);
     }
+    operationInProgress.current = false;
+    setOperation(undefined);
   };
 
   return (
